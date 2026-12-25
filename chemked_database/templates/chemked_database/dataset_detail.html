@@ -202,17 +202,12 @@
                 <dl class="ck-facts">
                     <div><dt>Database ID</dt><dd class="is-mono">{{ dataset.pk }}</dd></div>
                     <div><dt>ChemKED version</dt><dd class="is-mono">{{ dataset.chemked_version }}</dd></div>
-                    {% if dataset.respecth_version %}<div><dt>ReSpecTh version</dt><dd class="is-mono">{{ dataset.respecth_version }}</dd></div>{% endif %}
-                    {% if dataset.file_doi %}
-                    <div><dt>File DOI</dt><dd><a class="ck-dataset__doi" href="https://doi.org/{{ dataset.file_doi }}" target="_blank" rel="noopener">{{ dataset.file_doi|truncatechars:28 }}<img class="app-icon" src="{% static 'database/images/icons/external-link-ce4801-12.svg' %}" alt="" width="12" height="12"></a></dd></div>
-                    {% endif %}
                     <div><dt>File version</dt><dd class="is-mono">{{ dataset.file_version }}</dd></div>
                     {% with url=dataset.source_file_url %}{% if url %}<div><dt>Source file</dt><dd><a class="ck-dataset__doi is-mono" href="{{ url }}" target="_blank" rel="noopener">ChemKED-database {{ dataset.source_commit|slice:":10" }}<img class="app-icon" src="{% static 'database/images/icons/external-link-ce4801-12.svg' %}" alt="" width="12" height="12"></a></dd></div>{% endif %}{% endwith %}
                     <div><dt>Experiment type</dt><dd>{{ dataset.experiment_type|capfirst }}</dd></div>
+                    {% if dataset.method %}<div><dt>Method</dt><dd>{{ dataset.method }}</dd></div>{% endif %}
                     <div><dt>Datapoints</dt><dd class="is-mono">{{ datapoints.paginator.count }}</dd></div>
                     <div><dt>Valid</dt><dd>{% if dataset.is_valid %}<span class="ck-dataset__yes"><i class="bi bi-check-circle" aria-hidden="true"></i>Yes</span>{% else %}<span class="ck-dataset__no"><i class="bi bi-x-circle" aria-hidden="true"></i>No</span>{% endif %}</dd></div>
-                    {% if dataset.first_publication_date %}<div><dt>First published</dt><dd>{{ dataset.first_publication_date }}</dd></div>{% endif %}
-                    {% if dataset.last_modification_date %}<div><dt>Last modified</dt><dd>{{ dataset.last_modification_date }}</dd></div>{% endif %}
                 </dl>
             </section>
 
@@ -245,6 +240,7 @@
                 <dl class="ck-facts">
                     <div><dt>Target</dt><dd>{{ common_properties.ignition_target }}</dd></div>
                     {% if common_properties.ignition_type %}<div><dt>Type</dt><dd>{{ common_properties.ignition_type }}</dd></div>{% endif %}
+                    {% if common_properties.ignition_amount is not None %}<div><dt>Amount</dt><dd class="is-mono">{{ common_properties.ignition_amount }}</dd></div>{% endif %}
                 </dl>
             </section>
             {% endif %}
@@ -276,12 +272,9 @@
                     {% if dataset.reference_year %}<div><dt>Year</dt><dd class="is-mono">{{ dataset.reference_year }}</dd></div>{% endif %}
                     {% if dataset.reference_volume %}<div><dt>Volume</dt><dd>{{ dataset.reference_volume }}</dd></div>{% endif %}
                     {% if dataset.reference_pages %}<div><dt>Pages</dt><dd>{{ dataset.reference_pages }}</dd></div>{% endif %}
-                    {% if dataset.reference_title %}<div><dt>Title</dt><dd>{{ dataset.reference_title }}</dd></div>{% endif %}
-                    {% if dataset.reference_table %}<div><dt>Table</dt><dd>{{ dataset.reference_table }}</dd></div>{% endif %}
-                    {% if dataset.reference_figure %}<div><dt>Figure</dt><dd>{{ dataset.reference_figure }}</dd></div>{% endif %}
-                    {% if dataset.reference_location %}<div><dt>Location</dt><dd>{{ dataset.reference_location }}</dd></div>{% endif %}
+                    {% if dataset.reference_detail %}<div><dt>Detail</dt><dd>{{ dataset.reference_detail }}</dd></div>{% endif %}
                 </dl>
-                {% if not dataset.reference_doi and not dataset.reference_journal and not dataset.reference_year and not dataset.reference_volume and not dataset.reference_pages and not dataset.reference_title and not dataset.reference_table and not dataset.reference_figure and not dataset.reference_location %}
+                {% if not dataset.reference_doi and not dataset.reference_journal and not dataset.reference_year and not dataset.reference_volume and not dataset.reference_pages and not dataset.reference_detail %}
                 <p class="ck-empty">No reference details in this file.</p>
                 {% endif %}
             </section>
@@ -296,7 +289,7 @@
                 </button>
                 <div class="collapse show" id="authorsSection">
                     <ul class="ck-plain-list ck-dataset__people">
-                        {% for author in dataset.reference_authors.all %}
+                        {% for author in dataset.ordered_reference_authors %}
                         <li>
                             <span>{{ author.name }}</span>
                             {% if author.orcid %}<a href="https://orcid.org/{{ author.orcid }}" target="_blank" rel="noopener" title="ORCID">{{ author.orcid }}</a>{% endif %}
@@ -317,7 +310,7 @@
                 </button>
                 <div class="collapse" id="fileAuthorsSection">
                     <ul class="ck-plain-list ck-dataset__people">
-                        {% for author in dataset.file_authors.all %}
+                        {% for author in dataset.ordered_file_authors %}
                         <li>
                             <span>{{ author.name }}</span>
                             {% if author.orcid %}<a href="https://orcid.org/{{ author.orcid }}" target="_blank" rel="noopener" title="ORCID">{{ author.orcid }}</a>{% endif %}

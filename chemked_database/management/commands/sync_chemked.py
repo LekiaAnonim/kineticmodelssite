@@ -15,6 +15,7 @@ from django.db.models import Q
 from chemked_database.import_dispatcher import create_experiment_extension
 from chemked_database.models import (
     Apparatus,
+    ApparatusKind,
     AuxiliaryProfile,
     CommonProperties,
     Composition,
@@ -25,6 +26,8 @@ from chemked_database.models import (
     ExperimentType,
     FileAuthor,
     IgnitionDelayDatapoint,
+    IgnitionTarget,
+    IgnitionType,
     IndependentVariable,
     IndependentVariableName,
     ReferenceAuthor,
@@ -70,6 +73,63 @@ def experiment_type_of(data: Dict[str, Any]) -> str:
         f"unknown experiment-type '{experiment_type}';"
         f" known types are {', '.join(ExperimentType.values)}"
     )
+
+
+# The species identifier keys of ChemKED, in the order the export writes them
+IDENTIFIER_KEYS = ("InChI", "SMILES", "atomic-composition")
+
+
+def identifier_keys(species: Dict[str, Any]) -> List[str]:
+    """The identifier keys a ChemKED species entry gives."""
+    return [key for key in IDENTIFIER_KEYS if species.get(key)]
+
+
+def ignition_type_problem(ignition_type: Dict[str, Any]) -> Optional[str]:
+    """Why an ignition-type block is not ChemKED, or None."""
+    if not ignition_type or not ignition_type.get("target") or not ignition_type.get("type"):
+        return "ignition-type required by schema"
+    if ignition_type["target"] not in IgnitionTarget.values:
+        return f"ignition-type target '{ignition_type['target']}' is not a ChemKED target"
+    if ignition_type["type"] not in IgnitionType.values:
+        return f"ignition-type type '{ignition_type['type']}' is not a ChemKED type"
+    return None
+
+
+def ignition_amount(ignition_type: Dict[str, Any]) -> Optional[float]:
+    """The amount of an ignition-type block (a number in ChemKED), or None."""
+    amount = (ignition_type or {}).get("amount")
+    try:
+        return float(amount) if amount is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def ordered_authors(model, authors: Any) -> list:
+    """Rows of *model* (FileAuthor or ReferenceAuthor) for ChemKED *authors*, in file order.
+
+    An author is a name and an optional ORCID; one listed twice is kept at its first place.
+    """
+    rows = []
+    for author in authors or []:
+        row, _ = model.objects.get_or_create(
+            name=(author or {}).get("name", ""), orcid=(author or {}).get("ORCID", "") or ""
+        )
+        if row not in rows:
+            rows.append(row)
+    return rows
+
+
+def time_history_uncertainty(raw: Any) -> Dict[str, Any]:
+    """TimeHistory fields for a ChemKED time-history uncertainty ({type, value} or {type, column, units})."""
+    if not isinstance(raw, dict):
+        return {}
+    fields: Dict[str, Any] = {"uncertainty_type": raw.get("type", "")}
+    if raw.get("column") is not None:
+        fields["uncertainty_column"] = raw["column"]
+        fields["uncertainty_units"] = raw.get("units", "")
+    else:
+        fields["uncertainty_value"] = str(raw.get("value", ""))
+    return fields
 
 
 def speciation_problem(datapoint_data: Dict[str, Any]) -> Optional[str]:
@@ -193,7 +253,6 @@ def parse_value_unit(raw: Any):
                 "lower_uncertainty": lower_value,
                 "uncertainty_text": uncertainty_text or upper_text or lower_text or esd_text or "",
                 "uncertainty_sourcetype": metadata.get("uncertainty-sourcetype", ""),
-                "sourcetype": metadata.get("sourcetype", ""),
                 "evaluated_standard_deviation": esd_value,
                 "evaluated_standard_deviation_type": metadata.get("evaluated-standard-deviation-type", ""),
                 "evaluated_standard_deviation_sourcetype": metadata.get("evaluated-standard-deviation-sourcetype", ""),
@@ -231,7 +290,6 @@ def create_value_with_unit(raw: Any, save: bool = True):
         upper_uncertainty=extra.get("upper_uncertainty"),
         lower_uncertainty=extra.get("lower_uncertainty"),
         uncertainty_sourcetype=extra.get("uncertainty_sourcetype", ""),
-        sourcetype=extra.get("sourcetype", ""),
         evaluated_standard_deviation=extra.get("evaluated_standard_deviation"),
         evaluated_standard_deviation_type=extra.get("evaluated_standard_deviation_type", ""),
         evaluated_standard_deviation_sourcetype=extra.get("evaluated_standard_deviation_sourcetype", ""),
@@ -499,6 +557,8 @@ def create_composition(
         inchi_value = species.get("InChI", "")
         smiles_value = species.get("SMILES", "")
         atomic_comp = species.get("atomic-composition")
+        # The app derives the other identifiers from an InChI; the export writes the file's only
+        file_identifiers = identifier_keys(species)
 
         if inchi_value and (not smiles_value or not atomic_comp):
             derived_smiles, derived_atomic = infer_smiles_and_atomic_composition(inchi_value)
@@ -513,6 +573,7 @@ def create_composition(
             inchi=inchi_value,
             smiles=smiles_value,
             atomic_composition=atomic_comp,
+            chemked_identifiers=file_identifiers,
             database_species_id=linker.species_id(inchi_value),
             amount=amount_value or 0.0,
             amount_uncertainty=amount_uncertainty,
@@ -605,6 +666,7 @@ def store_speciation_datapoint(
             species_name=profile["species-name"],
             inchi=profile.get("InChI", ""),
             smiles=profile.get("SMILES", ""),
+            chemked_identifiers=identifier_keys(profile),
             database_species_id=linker.species_id(profile.get("InChI", "")),
             amount=None,
         )
@@ -647,6 +709,20 @@ def store_chemked_data(data: Dict[str, Any], rel_path: str, report: Callable[[st
             ) from exc
         raise
     speciation = experiment_type == ExperimentType.SPECIATION_MEASUREMENT
+    reference = data.get("reference") or {}
+    apparatus_data = data.get("apparatus") or {}
+    # ChemKED requires these; a file without them is not stored
+    problems = []
+    if reference.get("year") in (None, ""):
+        problems.append("reference year is missing")
+    if apparatus_data.get("kind") not in ApparatusKind.values:
+        problems.append(f"apparatus kind '{apparatus_data.get('kind')}' is not a ChemKED kind")
+    if problems:
+        stored = ExperimentDataset.objects.filter(chemked_file_path=rel_path).first()
+        message = "; ".join(problems)
+        if stored:
+            message += f"; dataset {stored.pk} stored earlier for this file was left unchanged"
+        raise ValueError(message)
     # Links each mixture component and profile species to its species record.
     linker = SpeciesLinker()
 
@@ -655,8 +731,8 @@ def store_chemked_data(data: Dict[str, Any], rel_path: str, report: Callable[[st
             chemked_file_path=rel_path,
             defaults={
                 "file_version": data.get("file-version", 0),
-                "chemked_version": data.get("chemked-version", "0.4.1"),
                 "experiment_type": experiment_type,
+                "reference_year": reference["year"],
             },
         )
         # Re-ingesting an updated file replaces its datapoints instead of
@@ -665,54 +741,27 @@ def store_chemked_data(data: Dict[str, Any], rel_path: str, report: Callable[[st
             clear_dataset(dataset)
         dataset.source_commit = source_commit
 
-        apparatus_data = data.get("apparatus") or {}
-        if apparatus_data:
-            apparatus, _ = Apparatus.objects.get_or_create(
-                kind=apparatus_data.get("kind", ""),
-                institution=apparatus_data.get("institution", ""),
-                facility=apparatus_data.get("facility", ""),
-            )
-            mode_raw = apparatus_data.get("mode", [])
-            if mode_raw:
-                if isinstance(mode_raw, list):
-                    mode_str = ", ".join(
-                        m.replace("-", " ") if isinstance(m, str) else str(m)
-                        for m in mode_raw
-                    )
-                else:
-                    mode_str = str(mode_raw).replace("-", " ")
-                if apparatus.mode != mode_str:
-                    apparatus.mode = mode_str
-                    apparatus.save(update_fields=["mode"])
-            dataset.apparatus = apparatus
+        dataset.apparatus, _ = Apparatus.objects.get_or_create(
+            kind=apparatus_data["kind"],
+            institution=apparatus_data.get("institution", ""),
+            facility=apparatus_data.get("facility", ""),
+        )
 
         dataset.file_version = data.get("file-version", dataset.file_version)
         dataset.chemked_version = data.get("chemked-version", dataset.chemked_version)
         dataset.experiment_type = experiment_type
-        dataset.reference_doi = (data.get("reference") or {}).get("doi", "")
-        dataset.reference_journal = (data.get("reference") or {}).get("journal", "")
-        dataset.reference_year = (data.get("reference") or {}).get("year")
-        dataset.reference_volume = (data.get("reference") or {}).get("volume")
-        dataset.reference_pages = (data.get("reference") or {}).get("pages", "")
-        dataset.reference_detail = (data.get("reference") or {}).get("detail", "")
+        dataset.reference_doi = reference.get("doi", "")
+        dataset.reference_journal = reference.get("journal", "")
+        dataset.reference_year = reference["year"]
+        dataset.reference_volume = reference.get("volume")
+        dataset.reference_pages = reference.get("pages", "")
+        dataset.reference_detail = reference.get("detail", "")
+        dataset.method = data.get("method", "") or ""
         dataset.comments = data.get("comments", [])
         dataset.save()
 
-        dataset.file_authors.clear()
-        for author in data.get("file-authors", []) or []:
-            file_author, _ = FileAuthor.objects.get_or_create(
-                name=author.get("name", ""),
-                orcid=author.get("ORCID", ""),
-            )
-            dataset.file_authors.add(file_author)
-
-        dataset.reference_authors.clear()
-        for author in (data.get("reference") or {}).get("authors", []) or []:
-            ref_author, _ = ReferenceAuthor.objects.get_or_create(
-                name=author.get("name", ""),
-                orcid=author.get("ORCID", ""),
-            )
-            dataset.reference_authors.add(ref_author)
+        dataset.set_file_authors(ordered_authors(FileAuthor, data.get("file-authors")))
+        dataset.set_reference_authors(ordered_authors(ReferenceAuthor, reference.get("authors")))
 
         common_props = data.get("common-properties") or {}
         if common_props:
@@ -724,13 +773,14 @@ def store_chemked_data(data: Dict[str, Any], rel_path: str, report: Callable[[st
                 linker=linker,
             )
             ignition_type = common_props.get("ignition-type") or {}
-            if experiment_type == ExperimentType.IGNITION_DELAY:
-                if not ignition_type or not ignition_type.get("target") or not ignition_type.get("type"):
-                    report(
-                        f"{rel_path} common-properties: ignition-type is required by schema"
-                    )
-            common_obj.ignition_target = ignition_type.get("target", "")
-            common_obj.ignition_type = ignition_type.get("type", "")
+            if ignition_type:
+                problem = ignition_type_problem(ignition_type)
+                if problem:
+                    report(f"{rel_path} common-properties: {problem}; left out")
+                else:
+                    common_obj.ignition_target = ignition_type["target"]
+                    common_obj.ignition_type = ignition_type["type"]
+                    common_obj.ignition_amount = ignition_amount(ignition_type)
 
             context = f"{rel_path} common-properties"
 
@@ -765,7 +815,6 @@ def store_chemked_data(data: Dict[str, Any], rel_path: str, report: Callable[[st
                 common_obj.reactor_volume = si_value(
                     reactor_vol_quantity, "volume", report, context
                 )
-                common_obj.reactor_volume_units = "m3"
 
             residence_time_raw = common_props.get("residence-time")
             residence_time_quantity = create_value_with_unit(residence_time_raw)
@@ -774,7 +823,6 @@ def store_chemked_data(data: Dict[str, Any], rel_path: str, report: Callable[[st
                 common_obj.residence_time = si_value(
                     residence_time_quantity, "time", report, context
                 )
-                common_obj.residence_time_units = "s"
 
             flow_rate_raw = common_props.get("flow-rate")
             flow_rate_quantity = create_value_with_unit(flow_rate_raw)
@@ -806,10 +854,9 @@ def store_chemked_data(data: Dict[str, Any], rel_path: str, report: Callable[[st
                         f"Skipping datapoint in {rel_path}: ignition-delay required by schema"
                     )
                     continue
-                if not ignition_type or not ignition_type.get("target") or not ignition_type.get("type"):
-                    report(
-                        f"Skipping datapoint in {rel_path}: ignition-type required by schema"
-                    )
+                problem = ignition_type_problem(ignition_type)
+                if problem:
+                    report(f"Skipping datapoint in {rel_path}: {problem}")
                     continue
 
             if speciation:
@@ -818,10 +865,13 @@ def store_chemked_data(data: Dict[str, Any], rel_path: str, report: Callable[[st
                     report(f"Skipping datapoint in {rel_path}: {problem}")
                     continue
 
-            if not temperature_quantity and not pressure_quantity:
-                report(
-                    f"Skipping datapoint in {rel_path}: missing both temperature and pressure"
-                )
+            # Every ChemKED datapoint gives its pressure; only a speciation datapoint may leave
+            # out its temperature
+            if not pressure_quantity:
+                report(f"Skipping datapoint in {rel_path}: pressure required by schema")
+                continue
+            if not temperature_quantity and not speciation:
+                report(f"Skipping datapoint in {rel_path}: temperature required by schema")
                 continue
 
             # Parse per-datapoint equivalence ratio
@@ -830,10 +880,6 @@ def store_chemked_data(data: Dict[str, Any], rel_path: str, report: Callable[[st
             equiv_value = equiv_quantity.value if equiv_quantity else (
                 float(equiv_raw) if isinstance(equiv_raw, (int, float)) else None
             )
-
-            # Parse per-datapoint residence time; a datapoint keeps it in s only, so the
-            # parsed value is not stored
-            res_quantity = create_value_with_unit(datapoint_data.get("residence-time"), save=False)
 
             # Temperature and pressure are required numbers, so a datapoint whose unit
             # cannot be converted is skipped rather than stored in the wrong unit.
@@ -848,13 +894,11 @@ def store_chemked_data(data: Dict[str, Any], rel_path: str, report: Callable[[st
             datapoint = ExperimentDatapoint.objects.create(
                 dataset=dataset,
                 temperature=temperature,
-                pressure=pressure if pressure is not None else 0.0,
+                pressure=pressure,
                 temperature_quantity=temperature_quantity,
                 pressure_quantity=pressure_quantity,
                 equivalence_ratio=equiv_value,
                 equivalence_ratio_quantity=equiv_quantity,
-                residence_time=si_value(res_quantity, "time", report, context),
-                residence_time_units="s",
                 composition=create_composition(
                     datapoint_data.get("composition"),
                     reporter=report,
@@ -873,8 +917,9 @@ def store_chemked_data(data: Dict[str, Any], rel_path: str, report: Callable[[st
                     "ignition_delay_quantity": create_value_with_unit(ignition_delay_raw),
                     "first_stage_ignition_delay": None,
                     "first_stage_ignition_delay_quantity": create_value_with_unit(first_stage_raw),
-                    "ignition_target": ignition_type.get("target", ""),
-                    "ignition_type": ignition_type.get("type", ""),
+                    "ignition_target": ignition_type["target"],
+                    "ignition_type": ignition_type["type"],
+                    "ignition_amount": ignition_amount(ignition_type),
                     "pressure_rise": None,
                     "pressure_rise_quantity": create_value_with_unit(pressure_rise_raw),
                 }
@@ -929,23 +974,18 @@ def store_chemked_data(data: Dict[str, Any], rel_path: str, report: Callable[[st
 
             for history in datapoint_data.get("time-histories", []) or []:
                 values = history.get("values")
-                if isinstance(values, dict):
-                    TimeHistory.objects.create(
-                        datapoint=datapoint,
-                        history_type=history.get("type"),
-                        time_units=(history.get("time") or {}).get("units", ""),
-                        quantity_units=(history.get("quantity") or {}).get("units", ""),
-                        values=None,
-                        source_filename=values.get("filename", ""),
-                    )
-                else:
-                    TimeHistory.objects.create(
-                        datapoint=datapoint,
-                        history_type=history.get("type"),
-                        time_units=(history.get("time") or {}).get("units", ""),
-                        quantity_units=(history.get("quantity") or {}).get("units", ""),
-                        values=time_first(values, history.get("time"), history.get("quantity")),
-                    )
+                TimeHistory.objects.create(
+                    datapoint=datapoint,
+                    history_type=history.get("type"),
+                    time_units=(history.get("time") or {}).get("units", ""),
+                    quantity_units=(history.get("quantity") or {}).get("units", ""),
+                    values=(
+                        None if isinstance(values, dict)
+                        else time_first(values, history.get("time"), history.get("quantity"))
+                    ),
+                    source_filename=values.get("filename", "") if isinstance(values, dict) else "",
+                    **time_history_uncertainty(history.get("uncertainty")),
+                )
 
             volume_history = datapoint_data.get("volume-history") or {}
             if volume_history:

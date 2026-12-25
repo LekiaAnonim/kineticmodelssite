@@ -19,7 +19,6 @@ from pathlib import Path
 from django.conf import settings
 from django.contrib import messages
 from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
-from django.db import transaction
 from django.db.models import Count, Avg, Min, Max, Q
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -32,24 +31,16 @@ from .github_pr_service import verify_orcid, OrcidVerificationError
 import requests as http_requests
 
 from .models import (
+    CHEMKED_VERSION,
     ExperimentDataset,
     ExperimentDatapoint,
     CommonProperties,
-    Composition,
     CompositionSpecies,
     IgnitionDelayDatapoint,
-    LaminarBurningVelocityMeasurementDatapoint,
-    RateCoefficientDatapoint,
     RCMData,
-    MeasurementType,
     SpeciationMeasurementDatapoint,
     Apparatus,
-    FileAuthor,
-    ReferenceAuthor,
-    ValueWithUnit,
     ExperimentType,
-    ApparatusKind,
-    CompositionKind,
     Submission,
 )
 from .filters import DatasetFilter, DatapointFilter
@@ -71,7 +62,6 @@ from .forms import (
     DatapointFormSet,
     IgnitionDelayFormSet,
     LaminarBurningVelocityFormSet,
-    RateCoefficientFormSet,
     ChemKEDUploadForm,
     ExportOptionsForm,
 )
@@ -668,10 +658,6 @@ class DatasetCreateWizardView(TemplateView):
             initial=session_data.get('lbv_data', []),
             prefix='lbv'
         )
-        context['rate_coefficient_formset'] = RateCoefficientFormSet(
-            initial=session_data.get('rate_coefficients', []),
-            prefix='rate_coefficients'
-        )
         
         # Active tab (default to first)
         context['active_tab'] = self.request.GET.get('tab', 'metadata')
@@ -694,7 +680,6 @@ class DatasetCreateWizardView(TemplateView):
         datapoint_formset = DatapointFormSet(request.POST, prefix='datapoints')
         ignition_delay_formset = IgnitionDelayFormSet(request.POST, prefix='ignition_delays')
         lbv_formset = LaminarBurningVelocityFormSet(request.POST, prefix='lbv')
-        rate_coefficient_formset = RateCoefficientFormSet(request.POST, prefix='rate_coefficients')
         
         # Collect data into session
         wizard_data = {
@@ -709,7 +694,6 @@ class DatasetCreateWizardView(TemplateView):
             'datapoints': [f.cleaned_data for f in datapoint_formset if f.is_valid() and f.cleaned_data],
             'ignition_delays': [f.cleaned_data for f in ignition_delay_formset if f.is_valid() and f.cleaned_data],
             'lbv_data': [f.cleaned_data for f in lbv_formset if f.is_valid() and f.cleaned_data],
-            'rate_coefficients': [f.cleaned_data for f in rate_coefficient_formset if f.is_valid() and f.cleaned_data],
         }
         request.session['chemked_wizard'] = wizard_data
         
@@ -739,8 +723,6 @@ class DatasetCreateWizardView(TemplateView):
                 all_valid = all_valid and ignition_delay_formset.is_valid()
             elif experiment_type == ExperimentType.LAMINAR_BURNING_VELOCITY:
                 all_valid = all_valid and lbv_formset.is_valid()
-            elif experiment_type == ExperimentType.RATE_COEFFICIENT:
-                all_valid = all_valid and rate_coefficient_formset.is_valid()
             
             if all_valid:
                 from .github_pr_service import GitHubContributionError
@@ -770,7 +752,6 @@ class DatasetCreateWizardView(TemplateView):
             'datapoint_formset': datapoint_formset,
             'ignition_delay_formset': ignition_delay_formset,
             'lbv_formset': lbv_formset,
-            'rate_coefficient_formset': rate_coefficient_formset,
         })
         return self.render_to_response(context)
     
@@ -809,355 +790,6 @@ class DatasetCreateWizardView(TemplateView):
             branch=pr_result.get('branch', ''),
         )
 
-    def _parse_value_with_unit(self, value_string):
-        """
-        Parse a string like '1249 K' or '529 us' into value and unit.
-        Returns (value, unit) tuple.
-        """
-        if not value_string:
-            return None, None
-        
-        value_string = value_string.strip()
-        # Pattern: number followed by optional space and unit
-        match = re.match(r'^([\d.eE+-]+)\s*(.*)$', value_string)
-        if match:
-            try:
-                value = float(match.group(1))
-                unit = match.group(2).strip() or 'dimensionless'
-                return value, unit
-            except ValueError:
-                pass
-        return None, value_string
-    
-    def _convert_to_si(self, value, unit):
-        """
-        Convert value to SI units. Returns (si_value, si_unit).
-        Uses pint for unit conversion if available.
-        """
-        try:
-            from pint import UnitRegistry
-            ureg = UnitRegistry()
-            quantity = value * ureg(unit)
-            
-            # Define SI base units for common quantities
-            if quantity.dimensionality == {'[temperature]': 1}:
-                si_quantity = quantity.to('kelvin')
-            elif quantity.dimensionality == {'[pressure]': 1}:
-                si_quantity = quantity.to('pascal')
-            elif quantity.dimensionality == {'[time]': 1}:
-                si_quantity = quantity.to('second')
-            elif quantity.dimensionality == {'[length]': 1, '[time]': -1}:
-                si_quantity = quantity.to('meter/second')
-            else:
-                si_quantity = quantity.to_base_units()
-            
-            return si_quantity.magnitude, str(si_quantity.units)
-        except Exception as e:
-            logger.warning(f"Unit conversion failed for {value} {unit}: {e}")
-            return value, unit
-    
-    @transaction.atomic
-    def _create_dataset(self, data):
-        """Create ExperimentDataset and related models from wizard data."""
-        
-        # Get or create apparatus
-        exp_data = data.get('experiment', {})
-        apparatus, _ = Apparatus.objects.get_or_create(
-            kind=exp_data.get('apparatus_kind', ApparatusKind.SHOCK_TUBE),
-            institution=exp_data.get('apparatus_institution', ''),
-            facility=exp_data.get('apparatus_facility', ''),
-        )
-        
-        # Create dataset
-        file_meta = data.get('file_metadata', {})
-        ref_data = data.get('reference', {})
-        
-        # Create or update dataset
-        wizard_path = f"user_created/{self.request.user.username if self.request.user.is_authenticated else 'anonymous'}/{ref_data.get('doi', 'no-doi')}"
-        dataset, created = ExperimentDataset.objects.update_or_create(
-            chemked_file_path=wizard_path,
-            defaults=dict(
-                file_version=file_meta.get('file_version', 0),
-                chemked_version=file_meta.get('chemked_version', '0.4.1'),
-                experiment_type=exp_data.get('experiment_type', ExperimentType.IGNITION_DELAY),
-                apparatus=apparatus,
-                reference_doi=ref_data.get('doi', ''),
-                reference_journal=ref_data.get('journal', ''),
-                reference_year=ref_data.get('year'),
-                reference_volume=ref_data.get('volume'),
-                reference_pages=ref_data.get('pages', ''),
-                reference_detail=ref_data.get('detail', ''),
-            ),
-        )
-        
-        # If updating, clear old related objects so they get re-created
-        if not created:
-            dataset.datapoints.all().delete()
-            dataset.file_authors.clear()
-            dataset.reference_authors.clear()
-            if hasattr(dataset, 'common_properties') and dataset.common_properties:
-                dataset.common_properties.delete()
-        
-        # Add file authors
-        for author_data in data.get('file_authors', []):
-            if author_data.get('name'):
-                author, created = FileAuthor.objects.get_or_create(
-                    name=author_data['name'],
-                    defaults={'orcid': author_data.get('orcid', '')},
-                )
-                if not created and author_data.get('orcid') and not author.orcid:
-                    author.orcid = author_data['orcid']
-                    author.save(update_fields=['orcid'])
-                dataset.file_authors.add(author)
-        
-        # Add reference authors
-        for author_data in data.get('reference_authors', []):
-            if author_data.get('name'):
-                author, _ = ReferenceAuthor.objects.get_or_create(
-                    name=author_data['name'],
-                    orcid=author_data.get('orcid', ''),
-                )
-                dataset.reference_authors.add(author)
-        
-        # Create common composition
-        common_props_data = data.get('common_properties', {})
-        species_data = data.get('composition_species', [])
-        
-        common_composition = None
-        if species_data:
-            common_composition = Composition.objects.create(
-                kind=common_props_data.get('composition_kind', CompositionKind.MOLE_FRACTION)
-            )
-            for sp in species_data:
-                if sp.get('species_name') and sp.get('amount') is not None:
-                    CompositionSpecies.objects.create(
-                        composition=common_composition,
-                        species_name=sp['species_name'],
-                        inchi=sp.get('inchi', ''),
-                        smiles=sp.get('smiles', ''),
-                        amount=sp['amount'],
-                    )
-        
-        # Create common properties
-        ignition_data = data.get('ignition_info', {})
-        pressure = None
-        pressure_quantity = None
-        if common_props_data.get('pressure'):
-            val, unit = self._parse_value_with_unit(common_props_data['pressure'])
-            if val is not None:
-                si_val, si_unit = self._convert_to_si(val, unit)
-                pressure = si_val
-                pressure_quantity = ValueWithUnit.objects.create(
-                    value=val, units=unit
-                )
-        
-        temperature = None
-        temperature_quantity = None
-        if common_props_data.get('temperature'):
-            val, unit = self._parse_value_with_unit(common_props_data['temperature'])
-            if val is not None:
-                si_val, si_unit = self._convert_to_si(val, unit)
-                temperature = si_val
-                temperature_quantity = ValueWithUnit.objects.create(
-                    value=val, units=unit
-                )
-        
-        pressure_rise = None
-        pressure_rise_quantity = None
-        if common_props_data.get('pressure_rise'):
-            val, unit = self._parse_value_with_unit(common_props_data['pressure_rise'])
-            if val is not None:
-                si_val, si_unit = self._convert_to_si(val, unit)
-                pressure_rise = si_val
-                pressure_rise_quantity = ValueWithUnit.objects.create(
-                    value=val, units=unit
-                )
-        
-        reactor_volume = None
-        reactor_volume_quantity = None
-        reactor_volume_units = 'm3'
-        if common_props_data.get('reactor_volume'):
-            val, unit = self._parse_value_with_unit(common_props_data['reactor_volume'])
-            if val is not None:
-                si_val, si_unit = self._convert_to_si(val, unit)
-                reactor_volume = si_val
-                reactor_volume_units = si_unit
-                reactor_volume_quantity = ValueWithUnit.objects.create(
-                    value=val, units=unit
-                )
-        
-        residence_time = None
-        residence_time_quantity = None
-        residence_time_units = 's'
-        if common_props_data.get('residence_time'):
-            val, unit = self._parse_value_with_unit(common_props_data['residence_time'])
-            if val is not None:
-                si_val, si_unit = self._convert_to_si(val, unit)
-                residence_time = si_val
-                residence_time_units = si_unit
-                residence_time_quantity = ValueWithUnit.objects.create(
-                    value=val, units=unit
-                )
-        
-        flow_rate = None
-        flow_rate_quantity = None
-        if common_props_data.get('flow_rate'):
-            val, unit = self._parse_value_with_unit(common_props_data['flow_rate'])
-            if val is not None:
-                si_val, si_unit = self._convert_to_si(val, unit)
-                flow_rate = si_val
-                flow_rate_quantity = ValueWithUnit.objects.create(
-                    value=val, units=unit
-                )
-        
-        equivalence_ratio = _unwrap_equiv(common_props_data.get('equivalence_ratio'))
-        equivalence_ratio_quantity = None
-        if equivalence_ratio is not None:
-            equivalence_ratio_quantity = ValueWithUnit.objects.create(
-                value=equivalence_ratio, units='dimensionless'
-            )
-        
-        common_properties = CommonProperties.objects.create(
-            dataset=dataset,
-            composition=common_composition,
-            ignition_target=_normalize_ignition_target(ignition_data.get('ignition_target', '')),
-            ignition_type=ignition_data.get('ignition_type', ''),
-            pressure=pressure,
-            pressure_quantity=pressure_quantity,
-            pressure_rise=pressure_rise,
-            pressure_rise_quantity=pressure_rise_quantity,
-            temperature=temperature,
-            temperature_quantity=temperature_quantity,
-            reactor_volume=reactor_volume,
-            reactor_volume_units=reactor_volume_units,
-            reactor_volume_quantity=reactor_volume_quantity,
-            residence_time=residence_time,
-            residence_time_units=residence_time_units,
-            residence_time_quantity=residence_time_quantity,
-            flow_rate=flow_rate,
-            flow_rate_quantity=flow_rate_quantity,
-            equivalence_ratio=equivalence_ratio,
-            equivalence_ratio_quantity=equivalence_ratio_quantity,
-        )
-        
-        # Create datapoints
-        datapoints_data = data.get('datapoints', [])
-        ignition_delays_data = data.get('ignition_delays', [])
-        lbv_data = data.get('lbv_data', [])
-        rate_coefficients_data = data.get('rate_coefficients', [])
-        
-        for idx, dp_data in enumerate(datapoints_data):
-            # Parse temperature
-            temp_val, temp_unit = self._parse_value_with_unit(dp_data.get('temperature', ''))
-            si_temp, _ = self._convert_to_si(temp_val, temp_unit) if temp_val else (None, None)
-            
-            temp_quantity = None
-            if temp_val is not None:
-                temp_quantity = ValueWithUnit.objects.create(
-                    value=temp_val,
-                    units=temp_unit,
-                    uncertainty_type=dp_data.get('temperature_uncertainty_type', ''),
-                    uncertainty=dp_data.get('temperature_uncertainty'),
-                )
-            
-            # Parse pressure
-            press_val, press_unit = self._parse_value_with_unit(dp_data.get('pressure', ''))
-            si_press, _ = self._convert_to_si(press_val, press_unit) if press_val else (None, None)
-            
-            press_quantity = None
-            if press_val is not None:
-                press_quantity = ValueWithUnit.objects.create(
-                    value=press_val,
-                    units=press_unit,
-                    uncertainty_type=dp_data.get('pressure_uncertainty_type', ''),
-                    uncertainty=dp_data.get('pressure_uncertainty'),
-                )
-            
-            # Create datapoint
-            datapoint = ExperimentDatapoint.objects.create(
-                dataset=dataset,
-                temperature=si_temp or 0,
-                temperature_quantity=temp_quantity,
-                pressure=si_press or 0,
-                pressure_quantity=press_quantity,
-                equivalence_ratio=_unwrap_equiv(dp_data.get('equivalence_ratio')),
-                composition=common_composition,  # Use common composition
-            )
-            
-            # Create experiment-type specific extension
-            if dataset.experiment_type == ExperimentType.IGNITION_DELAY and idx < len(ignition_delays_data):
-                ign_data = ignition_delays_data[idx]
-                
-                # Parse ignition delay
-                ign_val, ign_unit = self._parse_value_with_unit(ign_data.get('ignition_delay', ''))
-                si_ign, _ = self._convert_to_si(ign_val, ign_unit) if ign_val else (None, None)
-                
-                ign_quantity = None
-                if ign_val is not None:
-                    ign_quantity = ValueWithUnit.objects.create(
-                        value=ign_val,
-                        units=ign_unit,
-                        uncertainty_type=ign_data.get('ignition_delay_uncertainty_type', ''),
-                        uncertainty=ign_data.get('ignition_delay_uncertainty'),
-                    )
-                
-                IgnitionDelayDatapoint.objects.create(
-                    datapoint=datapoint,
-                    ignition_delay=si_ign,
-                    ignition_delay_quantity=ign_quantity,
-                    ignition_target=_normalize_ignition_target(ign_data.get('ignition_target_override', '')),
-                    ignition_type=ign_data.get('ignition_type_override', ''),
-                )
-            
-            elif dataset.experiment_type == ExperimentType.LAMINAR_BURNING_VELOCITY and idx < len(lbv_data):
-                lbv = lbv_data[idx]
-                
-                lbv_val, lbv_unit = self._parse_value_with_unit(lbv.get('laminar_burning_velocity', ''))
-                si_lbv, _ = self._convert_to_si(lbv_val, lbv_unit) if lbv_val else (None, None)
-                
-                lbv_quantity = None
-                if lbv_val is not None:
-                    lbv_quantity = ValueWithUnit.objects.create(
-                        value=lbv_val,
-                        units=lbv_unit,
-                        uncertainty_type=lbv.get('laminar_burning_velocity_uncertainty_type', ''),
-                        uncertainty=lbv.get('laminar_burning_velocity_uncertainty'),
-                    )
-                
-                LaminarBurningVelocityMeasurementDatapoint.objects.create(
-                    datapoint=datapoint,
-                    laminar_burning_velocity=si_lbv,
-                    laminar_burning_velocity_quantity=lbv_quantity,
-                )
-            
-            elif dataset.experiment_type == ExperimentType.RATE_COEFFICIENT and idx < len(rate_coefficients_data):
-                rc_data = rate_coefficients_data[idx]
-                
-                rc_val, rc_unit = self._parse_value_with_unit(rc_data.get('rate_coefficient', ''))
-                
-                rc_quantity = None
-                if rc_val is not None:
-                    rc_quantity = ValueWithUnit.objects.create(
-                        value=rc_val,
-                        units=rc_unit,
-                        uncertainty_type=rc_data.get('rate_coefficient_uncertainty_type', ''),
-                        uncertainty=rc_data.get('rate_coefficient_uncertainty'),
-                    )
-                
-                RateCoefficientDatapoint.objects.create(
-                    datapoint=datapoint,
-                    measurement_type=rc_data.get('measurement_type', MeasurementType.RATE_COEFFICIENT),
-                    rate_coefficient=rc_val,
-                    rate_coefficient_units=rc_unit or 'cm3 mol-1 s-1',
-                    rate_coefficient_quantity=rc_quantity,
-                    reaction=rc_data.get('reaction', ''),
-                    reaction_order=rc_data.get('reaction_order'),
-                    bulk_gas=rc_data.get('bulk_gas', ''),
-                    method=rc_data.get('method', ''),
-                )
-            
-        return dataset
-    
     def _export_yaml(self, data):
         """Generate ChemKED YAML from wizard data and return as file download."""
         try:
@@ -1193,7 +825,7 @@ class DatasetCreateWizardView(TemplateView):
             return redirect(self.request.path)
     
     def _build_chemked_dict(self, data):
-        """Build a ChemKED-compatible dictionary from wizard data."""
+        """Build a ChemKED dictionary from wizard data."""
         file_meta = data.get('file_metadata', {})
         ref_data = data.get('reference', {})
         exp_data = data.get('experiment', {})
@@ -1203,26 +835,25 @@ class DatasetCreateWizardView(TemplateView):
         datapoints_data = data.get('datapoints', [])
         ignition_delays = data.get('ignition_delays', [])
         lbv_data = data.get('lbv_data', [])
-        rate_coefficients = data.get('rate_coefficients', [])
         
         experiment_type = exp_data.get('experiment_type', 'ignition delay')
         
-        # File authors
-        file_authors = []
-        for auth in data.get('file_authors', []):
-            author_dict = {'name': auth.get('name', '')}
-            if auth.get('orcid'):
-                author_dict['ORCID'] = auth['orcid']
-            file_authors.append(author_dict)
-        
-        # Reference authors
-        ref_authors = []
-        for auth in data.get('reference_authors', []):
-            author_dict = {'name': auth.get('name', '')}
-            if auth.get('orcid'):
-                author_dict['ORCID'] = auth['orcid']
-            ref_authors.append(author_dict)
-        
+        def authors(entries):
+            result = []
+            for auth in entries:
+                author_dict = {'name': auth.get('name', '')}
+                if auth.get('orcid'):
+                    author_dict['ORCID'] = auth['orcid']
+                result.append(author_dict)
+            return result
+
+        def quantity(value, uncertainty=None, uncertainty_type=None):
+            """A ChemKED value-unit list: the value with its units, then any uncertainty."""
+            entry = [value]
+            if uncertainty and uncertainty_type:
+                entry.append({'uncertainty-type': uncertainty_type, 'uncertainty': uncertainty})
+            return entry
+
         # Build composition
         composition = {
             'kind': common_props.get('composition_kind', 'mole fraction'),
@@ -1243,6 +874,8 @@ class DatasetCreateWizardView(TemplateView):
             ignition_type['target'] = ignition_info['ignition_target']
         if ignition_info.get('ignition_type'):
             ignition_type['type'] = ignition_info['ignition_type']
+        if ignition_type and ignition_info.get('ignition_amount') is not None:
+            ignition_type['amount'] = ignition_info['ignition_amount']
         
         # Build common-properties
         common_properties_dict = {
@@ -1250,132 +883,96 @@ class DatasetCreateWizardView(TemplateView):
         }
         if ignition_type:
             common_properties_dict['ignition-type'] = ignition_type
-        if common_props.get('pressure'):
-            common_properties_dict['pressure'] = [common_props['pressure']]
-        if common_props.get('temperature'):
-            common_properties_dict['temperature'] = [common_props['temperature']]
-        if common_props.get('pressure_rise'):
-            common_properties_dict['pressure-rise'] = [common_props['pressure_rise']]
-        if common_props.get('equivalence_ratio'):
-            common_properties_dict['equivalence-ratio'] = common_props['equivalence_ratio']
-        if common_props.get('reactor_volume'):
-            common_properties_dict['reactor-volume'] = [common_props['reactor_volume']]
-        if common_props.get('residence_time'):
-            common_properties_dict['residence-time'] = [common_props['residence_time']]
-        if common_props.get('flow_rate'):
-            common_properties_dict['flow-rate'] = [common_props['flow_rate']]
+        for field, key in (
+            ('pressure', 'pressure'),
+            ('temperature', 'temperature'),
+            ('pressure_rise', 'pressure-rise'),
+            ('equivalence_ratio', 'equivalence-ratio'),
+            ('reactor_volume', 'reactor-volume'),
+            ('residence_time', 'residence-time'),
+            ('flow_rate', 'flow-rate'),
+        ):
+            if common_props.get(field):
+                common_properties_dict[key] = quantity(common_props[field])
         
         # Build datapoints
         datapoints = []
         for idx, dp in enumerate(datapoints_data):
             dp_dict = {}
             
-            # Temperature
             if dp.get('temperature'):
-                dp_dict['temperature'] = [dp['temperature']]
-                if dp.get('temperature_uncertainty') and dp.get('temperature_uncertainty_type'):
-                    dp_dict['temperature'].append({
-                        'uncertainty-type': dp['temperature_uncertainty_type'],
-                        'uncertainty': dp['temperature_uncertainty']
-                    })
-            
-            # Pressure
+                dp_dict['temperature'] = quantity(
+                    dp['temperature'], dp.get('temperature_uncertainty'),
+                    dp.get('temperature_uncertainty_type'),
+                )
             if dp.get('pressure'):
-                dp_dict['pressure'] = [dp['pressure']]
-                if dp.get('pressure_uncertainty') and dp.get('pressure_uncertainty_type'):
-                    dp_dict['pressure'].append({
-                        'uncertainty-type': dp['pressure_uncertainty_type'],
-                        'uncertainty': dp['pressure_uncertainty']
-                    })
-            
-            # Equivalence ratio
+                dp_dict['pressure'] = quantity(
+                    dp['pressure'], dp.get('pressure_uncertainty'), dp.get('pressure_uncertainty_type'),
+                )
             if dp.get('equivalence_ratio'):
-                dp_dict['equivalence-ratio'] = dp['equivalence_ratio']
+                dp_dict['equivalence-ratio'] = quantity(dp['equivalence_ratio'])
             
             # Composition (reference to common)
             dp_dict['composition'] = composition
             
-            # Ignition type (reference to common)
-            if ignition_type:
-                dp_dict['ignition-type'] = ignition_type
-            
             # Experiment-type-specific fields
-            if experiment_type == ExperimentType.IGNITION_DELAY and idx < len(ignition_delays):
-                ign = ignition_delays[idx]
+            if experiment_type == ExperimentType.IGNITION_DELAY:
+                ign = ignition_delays[idx] if idx < len(ignition_delays) else {}
+                # A datapoint gives its own ignition target and type where it differs
+                point_ignition_type = dict(ignition_type)
+                if ign.get('ignition_target_override'):
+                    point_ignition_type['target'] = ign['ignition_target_override']
+                if ign.get('ignition_type_override'):
+                    point_ignition_type['type'] = ign['ignition_type_override']
+                if point_ignition_type:
+                    dp_dict['ignition-type'] = (
+                        ignition_type if point_ignition_type == ignition_type else point_ignition_type
+                    )
                 if ign.get('ignition_delay'):
-                    dp_dict['ignition-delay'] = [ign['ignition_delay']]
-                    if ign.get('ignition_delay_uncertainty') and ign.get('ignition_delay_uncertainty_type'):
-                        dp_dict['ignition-delay'].append({
-                            'uncertainty-type': ign['ignition_delay_uncertainty_type'],
-                            'uncertainty': ign['ignition_delay_uncertainty']
-                        })
+                    dp_dict['ignition-delay'] = quantity(
+                        ign['ignition_delay'], ign.get('ignition_delay_uncertainty'),
+                        ign.get('ignition_delay_uncertainty_type'),
+                    )
             
             elif experiment_type == ExperimentType.LAMINAR_BURNING_VELOCITY and idx < len(lbv_data):
                 lbv = lbv_data[idx]
                 if lbv.get('laminar_burning_velocity'):
-                    dp_dict['laminar-burning-velocity'] = [lbv['laminar_burning_velocity']]
-                    if lbv.get('laminar_burning_velocity_uncertainty') and lbv.get('laminar_burning_velocity_uncertainty_type'):
-                        dp_dict['laminar-burning-velocity'].append({
-                            'uncertainty-type': lbv['laminar_burning_velocity_uncertainty_type'],
-                            'uncertainty': lbv['laminar_burning_velocity_uncertainty']
-                        })
-            
-            elif experiment_type == ExperimentType.RATE_COEFFICIENT and idx < len(rate_coefficients):
-                rc = rate_coefficients[idx]
-                if rc.get('rate_coefficient'):
-                    dp_dict['rate-coefficient'] = [rc['rate_coefficient']]
-                    if rc.get('rate_coefficient_uncertainty') and rc.get('rate_coefficient_uncertainty_type'):
-                        dp_dict['rate-coefficient'].append({
-                            'uncertainty-type': rc['rate_coefficient_uncertainty_type'],
-                            'uncertainty': rc['rate_coefficient_uncertainty']
-                        })
-                if rc.get('reaction'):
-                    dp_dict['reaction'] = rc['reaction']
-                if rc.get('reaction_order'):
-                    dp_dict['reaction-order'] = rc['reaction_order']
-                if rc.get('bulk_gas'):
-                    dp_dict['bulk-gas'] = rc['bulk_gas']
-                if rc.get('method'):
-                    dp_dict['method'] = rc['method']
+                    dp_dict['laminar-burning-velocity'] = quantity(
+                        lbv['laminar_burning_velocity'],
+                        lbv.get('laminar_burning_velocity_uncertainty'),
+                        lbv.get('laminar_burning_velocity_uncertainty_type'),
+                    )
             
             datapoints.append(dp_dict)
         
         # Build apparatus dict
         apparatus_dict = {
-            'kind': exp_data.get('apparatus_kind', 'shock tube'),
+            'kind': exp_data.get('apparatus_kind', ''),
         }
-        if exp_data.get('apparatus_mode'):
-            apparatus_dict['mode'] = exp_data['apparatus_mode']
         if exp_data.get('apparatus_institution'):
             apparatus_dict['institution'] = exp_data['apparatus_institution']
         if exp_data.get('apparatus_facility'):
             apparatus_dict['facility'] = exp_data['apparatus_facility']
         
-        # Build final dictionary
-        chemked_dict = {
-            'file-version': int(file_meta.get('file_version', 0)),
-            'chemked-version': file_meta.get('chemked_version', '0.4.1'),
-            'file-authors': file_authors,
-            'reference': {
-                'doi': ref_data.get('doi', ''),
-                'authors': ref_authors,
-                'journal': ref_data.get('journal', ''),
-                'year': int(ref_data.get('year', 2020)),
-                'volume': int(ref_data.get('volume', 1)) if ref_data.get('volume') else None,
-                'pages': ref_data.get('pages', ''),
-                'detail': ref_data.get('detail', ''),
-            },
+        # The reference block; empty keys are left out (PyKED looks up even an empty DOI)
+        reference = {'authors': authors(data.get('reference_authors', []))}
+        for key in ('doi', 'journal', 'year', 'volume', 'pages', 'detail'):
+            if ref_data.get(key) not in (None, ''):
+                reference[key] = ref_data[key]
+
+        chemked = {
+            'file-version': int(file_meta.get('file_version') or 0),
+            'chemked-version': file_meta.get('chemked_version') or CHEMKED_VERSION,
+            'file-authors': authors(data.get('file_authors', [])),
+            'reference': reference,
             'experiment-type': experiment_type,
             'apparatus': apparatus_dict,
             'common-properties': common_properties_dict,
             'datapoints': datapoints,
         }
-        
-        # Remove empty values
-        if not chemked_dict['reference'].get('volume'):
-            del chemked_dict['reference']['volume']
-        
-        return chemked_dict
+        if exp_data.get('method'):
+            chemked['method'] = exp_data['method']
+        return chemked
 
 
 def respecth_to_chemked_dict(path, original_filename='', file_author='', file_author_orcid=''):
@@ -1383,19 +980,22 @@ def respecth_to_chemked_dict(path, original_filename='', file_author='', file_au
 
     Experiment files (ignition delay, burning velocity and the four ReSpecTh speciation types,
     which become one speciation measurement) are converted with PyKED's ReSpecTh_to_ChemKED.
-    kdetermination and tdetermination files need pyked.batch_convert.
+    ReSpecTh's kdetermination and tdetermination files (rate coefficients, thermochemistry) have
+    no ChemKED experiment type, so they raise ValueError.
     """
     import xml.etree.ElementTree as ET
 
-    if ET.parse(path).getroot().tag == 'experiment':
-        from pyked.converters import ReSpecTh_to_ChemKED
-
-        return ReSpecTh_to_ChemKED(
-            path, file_author or '', file_author_orcid if file_author else '', validate=False
+    root_tag = ET.parse(path).getroot().tag
+    if root_tag != 'experiment':
+        raise ValueError(
+            f'{original_filename or path} is a ReSpecTh {root_tag} file; ChemKED holds ignition '
+            'delays, laminar burning velocities and speciation measurements only.'
         )
-    from pyked.batch_convert import convert_file
+    from pyked.converters import ReSpecTh_to_ChemKED
 
-    return convert_file(path, original_filename=original_filename)
+    return ReSpecTh_to_ChemKED(
+        path, file_author or '', file_author_orcid if file_author else '', validate=False
+    )
 
 
 class _ChemKEDDumper(yaml.Dumper):
@@ -1699,7 +1299,6 @@ class DatasetUploadView(FormView):
             return redirect('chemked_database:dataset-upload')
         
         try:
-            from .chemked_adapter import ChemKEDDictAdapter
             from .github_pr_service import GitHubContributionError
 
             if file_type == 'yaml':
@@ -1710,20 +1309,6 @@ class DatasetUploadView(FormView):
                 chemked_dict = respecth_to_chemked_dict(
                     temp_file_path, original_filename, file_author, file_author_orcid
                 )
-
-            data = ChemKEDDictAdapter(chemked_dict)
-
-            # Warn about potential duplicates but proceed — the GitHub PR
-            # will show a diff for maintainers to review.
-            if data.file_doi:
-                existing = ExperimentDataset.objects.filter(file_doi=data.file_doi).first()
-                if existing:
-                    messages.info(
-                        request,
-                        f'Note: A dataset with DOI "{data.file_doi}" already exists '
-                        f'as "{existing.chemked_file_path}". The contribution PR will '
-                        'show any differences for review.'
-                    )
 
             # Every contribution goes through a pull request; the dataset is
             # loaded into the database after the pull request is merged.
@@ -2031,44 +1616,6 @@ class DatasetUploadView(FormView):
         finally:
             os.unlink(temp_path)
 
-    def _import_respecth_xml_batch(self, temp_path, original_filename, file_author, file_author_orcid):
-        """Import ReSpecTh XML in batch mode (no preview)."""
-        from .chemked_adapter import ChemKEDDictAdapter
-        
-        chemked_dict = respecth_to_chemked_dict(
-            temp_path, original_filename, file_author, file_author_orcid
-        )
-        data = ChemKEDDictAdapter(chemked_dict)
-        
-        # Log duplicate info but proceed — the GitHub PR will show
-        # any differences for the maintainer to review.
-        if data.file_doi:
-            existing = ExperimentDataset.objects.filter(file_doi=data.file_doi).first()
-            if existing:
-                logger.info(
-                    'Dataset with DOI "%s" already exists as "%s" (ID: %s). '
-                    'Proceeding — PR will show diff for review.',
-                    data.file_doi, existing.chemked_file_path, existing.pk,
-                )
-        elif data.reference and data.reference.doi:
-            similar = ExperimentDataset.objects.filter(
-                reference__doi=data.reference.doi
-            )
-            if data.datapoints:
-                similar = similar.annotate(dp_count=Count('datapoints')).filter(
-                    dp_count=len(data.datapoints)
-                )
-            existing = similar.first()
-            if existing:
-                logger.info(
-                    'Possible duplicate: reference DOI "%s" with %d datapoints '
-                    'matches "%s" (ID: %s). Proceeding — PR will show diff for review.',
-                    data.reference.doi, len(data.datapoints),
-                    existing.chemked_file_path, existing.pk,
-                )
-        
-        return self._import_from_chemked_dict(chemked_dict, original_filename, file_author)
-
     def _format_import_error(self, error_msg):
         """Normalize import errors into user-friendly messages."""
         message = str(error_msg or '').strip()
@@ -2202,242 +1749,6 @@ class DatasetUploadView(FormView):
         
         return self.form_invalid(form)
 
-    def _create_contribution_pr(self, data_files, successful_imports,
-                                file_author, file_author_orcid,
-                                run_pyteck=False, contribution_description='',
-                                github_username=''):
-        """Create a GitHub PR for the contributed files.
-
-        Parameters
-        ----------
-        data_files : list[UploadedFile]
-            Original uploaded files (Django UploadedFile objects).
-        successful_imports : list[dict]
-            Import results with 'filename' and 'dataset_name' keys.
-        file_author : str
-            Contributor display name.
-        file_author_orcid : str
-            ORCID identifier.
-        run_pyteck : bool
-            Whether to trigger PyTeCK simulation in CI.
-        contribution_description : str
-            Optional description for the PR.
-
-        Returns
-        -------
-        dict or None
-            Result with 'pr_url', 'pr_number', 'branch', or None on failure.
-        """
-        from .github_pr_service import GitHubPRService, GitHubContributionError, verify_orcid, OrcidVerificationError
-
-        # Verify ORCID before creating PR
-        if file_author_orcid:
-            try:
-                orcid_info = verify_orcid(file_author_orcid)
-                logger.info(
-                    "ORCID %s verified as %s", file_author_orcid, orcid_info["name"]
-                )
-            except OrcidVerificationError as exc:
-                messages.warning(
-                    self.request,
-                    f'ORCID verification warning: {exc} — PR will still be created.'
-                )
-
-        try:
-            gh = GitHubPRService(
-                token=getattr(settings, 'GITHUB_TOKEN', ''),
-                owner=getattr(settings, 'GITHUB_REPO_OWNER', ''),
-                repo=getattr(settings, 'GITHUB_REPO_NAME', 'ChemKED-database'),
-            )
-        except GitHubContributionError as exc:
-            logger.warning("GitHub PR service not configured: %s", exc)
-            messages.warning(
-                self.request,
-                'GitHub contribution is not configured. Files were imported locally only.'
-            )
-            return None
-
-        # Build file list for PR: use original uploaded file content
-        imported_names = {r['filename'] for r in successful_imports}
-        pr_files = []
-        for data_file in data_files:
-            if data_file.name in imported_names:
-                data_file.seek(0)
-                content = data_file.read()
-                repo_path = gh.determine_repo_path(data_file.name, content)
-                pr_files.append({'path': repo_path, 'content': content})
-
-        if not pr_files:
-            return None
-
-        # Determine file type
-        file_type = 'chemked'
-        if any(f['path'].lower().endswith('.xml') for f in pr_files):
-            file_type = 'respecth'
-
-        try:
-            result = gh.contribute_files(
-                files=pr_files,
-                contributor_name=file_author or 'Anonymous',
-                contributor_orcid=file_author_orcid,
-                file_type=file_type,
-                description=contribution_description,
-                run_pyteck=run_pyteck,
-                github_username=github_username,
-                validation_passed=True,
-            )
-            return result
-        except GitHubContributionError as exc:
-            logger.exception("Failed to create contribution PR")
-            messages.warning(
-                self.request,
-                f'Files imported locally but GitHub PR creation failed: {exc}'
-            )
-            return None
-
-    def _create_contribution_pr_from_dataset(self, dataset, original_filename,
-                                              file_author, file_author_orcid,
-                                              run_pyteck=False, contribution_description='',
-                                              github_username=''):
-        """Create a GitHub PR with ChemKED YAML converted from an imported dataset.
-
-        Used for ReSpecTh XML uploads: the XML is imported into the DB, then
-        exported as ChemKED YAML for the PR so that ChemKED-database receives
-        the canonical format.
-        """
-        from .github_pr_service import GitHubPRService, GitHubContributionError, verify_orcid, OrcidVerificationError
-
-        if file_author_orcid:
-            try:
-                verify_orcid(file_author_orcid)
-            except OrcidVerificationError as exc:
-                messages.warning(
-                    self.request,
-                    f'ORCID verification warning: {exc} — PR will still be created.'
-                )
-
-        try:
-            gh = GitHubPRService(
-                token=getattr(settings, 'GITHUB_TOKEN', ''),
-                owner=getattr(settings, 'GITHUB_REPO_OWNER', ''),
-                repo=getattr(settings, 'GITHUB_REPO_NAME', 'ChemKED-database'),
-            )
-        except GitHubContributionError as exc:
-            logger.warning("GitHub PR service not configured: %s", exc)
-            messages.warning(
-                self.request,
-                'GitHub contribution is not configured. Files were imported locally only.'
-            )
-            return None
-
-        # Convert dataset to ChemKED YAML
-        try:
-            export_view = DatasetExportView()
-            chemked_dict = export_view._dataset_to_chemked_dict(dataset)
-            yaml_content = format_chemked_yaml(chemked_dict).encode('utf-8')
-        except Exception as exc:
-            logger.exception("Failed to convert dataset to ChemKED YAML for PR")
-            messages.warning(
-                self.request,
-                f'Dataset imported locally but YAML conversion for GitHub PR failed: {exc}'
-            )
-            return None
-
-        # Determine repo path from the YAML content
-        yaml_filename = Path(dataset.chemked_file_path).stem + '.yaml'
-        repo_path = gh.determine_repo_path(yaml_filename, yaml_content)
-        pr_files = [{'path': repo_path, 'content': yaml_content}]
-
-        try:
-            result = gh.contribute_files(
-                files=pr_files,
-                contributor_name=file_author or 'Anonymous',
-                contributor_orcid=file_author_orcid,
-                file_type='chemked',
-                description=contribution_description,
-                run_pyteck=run_pyteck,
-                github_username=github_username,
-                validation_passed=True,
-            )
-            return result
-        except GitHubContributionError as exc:
-            logger.exception("Failed to create contribution PR")
-            messages.warning(
-                self.request,
-                f'Files imported locally but GitHub PR creation failed: {exc}'
-            )
-            return None
-
-    def _create_contribution_pr_from_chemked_dict(self, chemked_dict, dataset_name,
-                                                   file_author, file_author_orcid,
-                                                   run_pyteck=False, contribution_description='',
-                                                   github_username=''):
-        """Create a GitHub PR directly from a converter dict (no DB re-export).
-
-        This avoids the round-trip through _dataset_to_chemked_dict which can
-        introduce Django enum serialization artifacts (!!python/object/apply).
-        """
-        from .github_pr_service import GitHubPRService, GitHubContributionError, verify_orcid, OrcidVerificationError
-
-        if file_author_orcid:
-            try:
-                verify_orcid(file_author_orcid)
-            except OrcidVerificationError as exc:
-                messages.warning(
-                    self.request,
-                    f'ORCID verification warning: {exc} — PR will still be created.'
-                )
-
-        try:
-            gh = GitHubPRService(
-                token=getattr(settings, 'GITHUB_TOKEN', ''),
-                owner=getattr(settings, 'GITHUB_REPO_OWNER', ''),
-                repo=getattr(settings, 'GITHUB_REPO_NAME', 'ChemKED-database'),
-            )
-        except GitHubContributionError as exc:
-            logger.warning("GitHub PR service not configured: %s", exc)
-            messages.warning(
-                self.request,
-                'GitHub contribution is not configured. Files were imported locally only.'
-            )
-            return None
-
-        # Add contributor to file-authors if not already present
-        if file_author:
-            author_entry = {'name': file_author}
-            if file_author_orcid:
-                author_entry['ORCID'] = file_author_orcid
-            existing = chemked_dict.get('file-authors', [])
-            if not any(a.get('name') == file_author for a in existing):
-                existing.append(author_entry)
-            chemked_dict['file-authors'] = existing
-
-        yaml_content = format_chemked_yaml(chemked_dict).encode('utf-8')
-
-        yaml_filename = Path(dataset_name).stem + '.yaml'
-        repo_path = gh.determine_repo_path(yaml_filename, yaml_content)
-        pr_files = [{'path': repo_path, 'content': yaml_content}]
-
-        try:
-            result = gh.contribute_files(
-                files=pr_files,
-                contributor_name=file_author or 'Anonymous',
-                contributor_orcid=file_author_orcid,
-                file_type='chemked',
-                description=contribution_description,
-                run_pyteck=run_pyteck,
-                github_username=github_username,
-                validation_passed=True,
-            )
-            return result
-        except GitHubContributionError as exc:
-            logger.exception("Failed to create contribution PR")
-            messages.warning(
-                self.request,
-                f'Files imported locally but GitHub PR creation failed: {exc}'
-            )
-            return None
-
     def _generate_readable_name(self, data, original_filename, file_type='experiment'):
         """
         Generate a human-readable dataset name following ChemKED database conventions.
@@ -2463,15 +1774,6 @@ class DatasetUploadView(FormView):
         fuel_species = self._extract_fuel_species(data)
         if fuel_species:
             parts.append(fuel_species)
-        elif data.reaction and hasattr(data.reaction, 'preferred_key') and data.reaction.preferred_key:
-            # For rate coefficient files, use simplified reaction
-            reaction = data.reaction.preferred_key
-            # Simplify reaction: "H + O2 = OH + O" -> "H+O2"
-            reactants = reaction.split('=')[0].strip() if '=' in reaction else reaction
-            species_part = reactants.replace(' + ', '+').replace(' ', '')
-            if len(species_part) > 20:
-                species_part = species_part[:20]
-            parts.append(species_part)
         
         # 2. Get first author's last name
         author_name = None
@@ -2549,10 +1851,6 @@ class DatasetUploadView(FormView):
             if hasattr(data.apparatus, 'kind') and data.apparatus.kind:
                 apparatus_kind = data.apparatus.kind
         
-        # Also check method field for rate coefficient data
-        if not apparatus_kind and hasattr(data, 'method') and data.method:
-            apparatus_kind = data.method
-        
         if not apparatus_kind:
             return None
         
@@ -2571,8 +1869,6 @@ class DatasetUploadView(FormView):
             return 'FR'
         elif 'flame' in kind_lower:
             return 'FL'
-        elif 'cbs' in kind_lower or 'ab initio' in kind_lower or 'calc' in kind_lower:
-            return 'calc'
         else:
             # Return first 3 chars capitalized as fallback
             return re.sub(r'[^\w]', '', apparatus_kind)[:3].upper()
@@ -2658,32 +1954,6 @@ class DatasetUploadView(FormView):
         
         return fuel
 
-    def _map_apparatus_kind(self, apparatus_kind, strict=False):
-        """Map ReSpecTh apparatus kind text to ApparatusKind enum."""
-        if not apparatus_kind:
-            return ApparatusKind.SHOCK_TUBE
-
-        kind_lower = apparatus_kind.lower()
-        if 'jet' in kind_lower and 'stirred' in kind_lower:
-            return ApparatusKind.JET_STIRRED_REACTOR
-        if 'stirred' in kind_lower:
-            return ApparatusKind.STIRRED_REACTOR
-        if 'rcm' in kind_lower or 'rapid compression' in kind_lower:
-            return ApparatusKind.RCM
-        if 'flow' in kind_lower:
-            return ApparatusKind.FLOW_REACTOR
-        if 'flame' in kind_lower:
-            return ApparatusKind.FLAME
-        if 'shock' in kind_lower:
-            return ApparatusKind.SHOCK_TUBE
-
-        if strict:
-            raise ValueError(
-                f'Unsupported apparatus kind "{apparatus_kind}". '
-                'Please contact the database maintainer to add support.'
-            )
-        return ApparatusKind.SHOCK_TUBE
-
     def _map_experiment_type(self, experiment_type, strict=False):
         """Map ReSpecTh experiment type text to ExperimentType enum."""
         if not experiment_type:
@@ -2702,10 +1972,6 @@ class DatasetUploadView(FormView):
             return ExperimentType.IGNITION_DELAY
         if 'flame' in exp_lower or 'speed' in exp_lower or 'burning' in exp_lower or 'velocity' in exp_lower:
             return ExperimentType.LAMINAR_BURNING_VELOCITY
-        if 'rate' in exp_lower or 'coefficient' in exp_lower:
-            return ExperimentType.RATE_COEFFICIENT
-        if 'thermo' in exp_lower:
-            return ExperimentType.THERMOCHEMICAL
 
         if strict:
             raise ValueError(
@@ -2738,7 +2004,6 @@ class DatasetUploadView(FormView):
             dps = data.get('datapoints', []) or []
 
             # Try to build a readable suggested name
-            reaction_str = data.get('reaction', '')
             ref_authors = ref.get('authors', [])
             ref_authors_str = ', '.join(a.get('name', '') for a in ref_authors) if ref_authors else ''
 
@@ -2762,7 +2027,6 @@ class DatasetUploadView(FormView):
                 'reference_journal': ref.get('journal', ''),
                 'reference_year': ref.get('year', ''),
                 'reference_authors': ref_authors_str,
-                'reaction': reaction_str,
                 'experiment_type': exp_type,
                 'validation_error': None,
                 'can_confirm': True,
@@ -2825,10 +2089,17 @@ class DatasetUploadView(FormView):
             messages.error(self.request, f'Invalid XML file: {str(e)}')
             return self.form_invalid(self.get_form())
         
-        # Check if it's a ReSpecTh v2.x file (kdetermination, tdetermination, etc.)
-        v2_root_tags = ['kdetermination', 'tdetermination', 'experiment']
-        
-        if root_tag in v2_root_tags:
+        # ReSpecTh rate coefficient and thermochemistry files have no ChemKED experiment type
+        if root_tag in ('kdetermination', 'tdetermination'):
+            os.unlink(temp_path)
+            messages.error(
+                self.request,
+                f'"{original_filename}" is a ReSpecTh {root_tag} file. ChemKED holds ignition '
+                'delays, laminar burning velocities and speciation measurements only.'
+            )
+            return self.form_invalid(self.get_form())
+
+        if root_tag == 'experiment':
             # Use our ReSpecTh v2 converter
             return self._import_respecth_v2(
                 temp_path, original_filename, root_tag, file_author,
@@ -2850,7 +2121,7 @@ class DatasetUploadView(FormView):
                              run_pyteck=False, github_username='',
                              contribution_description=''):
         """
-        Import ReSpecTh v2.x format file (kdetermination, tdetermination, etc.).
+        Import a ReSpecTh v2.x experiment file, converted with PyKED.
         Shows a preview step first so user can edit the dataset name.
         """
         from .chemked_adapter import ChemKEDDictAdapter
@@ -2886,7 +2157,6 @@ class DatasetUploadView(FormView):
                 'reference_journal': _ue(ref.journal) if ref else '',
                 'reference_year': ref.year if ref else '',
                 'reference_authors': _ue(', '.join([a.name for a in ref.authors])) if ref and ref.authors else '',
-                'reaction': _ue(' / '.join(rxn.preferred_key for rxn in data.reactions)) if data.reactions else '',
                 'experiment_type': data.experiment_type or data.file_type,
                 'validation_error': validation_error,
                 'can_confirm': validation_error is None,
@@ -2997,923 +2267,6 @@ class DatasetUploadView(FormView):
         )
         return redirect('chemked_database:submission-status', pk=submission.pk)
 
-    # ------------------------------------------------------------------
-    # Unified import from ChemKED dict (output of batch_convert)
-    # ------------------------------------------------------------------
-    
-    @transaction.atomic
-    def _import_from_chemked_dict(self, chemked_dict, original_filename, file_author, custom_name=None):
-        """Import a ChemKED dict (from batch_convert.convert_file) into the database.
-        
-        Handles experiment, kdetermination, and tdetermination file types.
-        """
-        from .chemked_adapter import ChemKEDDictAdapter, _parse_chemked_value
-        
-        data = ChemKEDDictAdapter(chemked_dict)
-        file_type = data.file_type
-        
-        # Generate dataset name
-        if custom_name:
-            readable_name = custom_name
-        else:
-            readable_name = self._generate_readable_name(data, original_filename, file_type)
-        
-        # Map experiment type
-        exp_type_str = data.experiment_type
-        if file_type == 'kdetermination':
-            exp_type = ExperimentType.RATE_COEFFICIENT
-        elif file_type == 'tdetermination':
-            exp_type = ExperimentType.THERMOCHEMICAL
-        else:
-            exp_type = self._map_experiment_type(exp_type_str, strict=True)
-
-        if exp_type == ExperimentType.SPECIATION_MEASUREMENT:
-            return self._import_speciation_dict(chemked_dict, readable_name, file_author)
-        
-        # Apparatus
-        apparatus_kind_str = data.apparatus_kind or (data.method if file_type == 'kdetermination' else '')
-        apparatus_kind = self._map_apparatus_kind(apparatus_kind_str)
-        apparatus, _ = Apparatus.objects.get_or_create(
-            kind=apparatus_kind, institution='', facility='',
-        )
-        
-        # Reference
-        ref = data.reference
-        ref_doi = ref.doi if ref else ''
-        ref_journal = ref.journal if ref else ''
-        ref_year = ref.year if ref else None
-        ref_volume = None
-        if ref and ref.volume:
-            try:
-                ref_volume = int(ref.volume)
-            except (ValueError, TypeError):
-                pass
-        ref_pages = ref.pages if ref else ''
-        ref_detail = ref.location if ref else ''
-        ref_title = ref.title if ref else ''
-        ref_table = ref.table if ref else ''
-        ref_figure = ref.figure if ref else ''
-        ref_location = ref.location if ref else ''
-        
-        # Dates
-        first_pub_date = None
-        last_mod_date = None
-        if data.first_publication_date:
-            try:
-                from datetime import datetime
-                first_pub_date = datetime.strptime(data.first_publication_date, '%Y-%m-%d').date()
-            except (ValueError, TypeError):
-                pass
-        if data.last_modification_date:
-            try:
-                from datetime import datetime
-                last_mod_date = datetime.strptime(data.last_modification_date, '%Y-%m-%d').date()
-            except (ValueError, TypeError):
-                pass
-        
-        # Create or update dataset (allow re-upload of existing files)
-        dataset, created = ExperimentDataset.objects.update_or_create(
-            chemked_file_path=readable_name,
-            defaults=dict(
-                experiment_type=exp_type,
-                apparatus=apparatus,
-                chemked_version='0.4.1',
-                file_version=0,
-                reference_doi=ref_doi or '',
-                reference_journal=ref_journal or '',
-                reference_year=ref_year,
-                reference_volume=ref_volume,
-                reference_pages=ref_pages or '',
-                reference_detail=ref_detail or '',
-                reference_title=ref_title or '',
-                reference_table=ref_table or '',
-                reference_figure=ref_figure or '',
-                reference_location=ref_location or '',
-                file_doi=data.file_doi or '',
-                respecth_version=data.respecth_version or '',
-                first_publication_date=first_pub_date,
-                last_modification_date=last_mod_date,
-                method=data.method or '',
-                comments=data.comments or [],
-            ),
-        )
-        
-        # If updating, clear old related objects so they get re-created
-        if not created:
-            dataset.datapoints.all().delete()
-            dataset.file_authors.clear()
-            dataset.reference_authors.clear()
-            if hasattr(dataset, 'common_properties') and dataset.common_properties:
-                dataset.common_properties.delete()
-        
-        # Add authors
-        if ref and ref.authors:
-            for author_data in ref.authors:
-                author, _ = ReferenceAuthor.objects.get_or_create(
-                    name=author_data.name,
-                    defaults={'orcid': author_data.orcid or ''}
-                )
-                dataset.reference_authors.add(author)
-        
-        if file_author or data.file_author:
-            author_name = file_author or data.file_author
-            fa, _ = FileAuthor.objects.get_or_create(
-                name=author_name, defaults={'orcid': ''},
-            )
-            dataset.file_authors.add(fa)
-        
-        # Store reaction info for kdetermination
-        if data.reactions:
-            reaction_lines = [f"Reaction: {rxn.preferred_key}" for rxn in data.reactions]
-            reaction_info = '\n'.join(reaction_lines)
-            if dataset.reference_detail:
-                dataset.reference_detail += f"\n{reaction_info}"
-            else:
-                dataset.reference_detail = reaction_info
-            dataset.save()
-        
-        # Dispatch to type-specific datapoint import
-        raw = chemked_dict
-        if file_type == 'kdetermination':
-            self._import_kdet_datapoints(raw, dataset, data, _parse_chemked_value)
-        elif file_type == 'tdetermination':
-            self._import_tdet_datapoints(raw, dataset, _parse_chemked_value)
-        else:
-            self._import_experiment_datapoints(raw, dataset, data, _parse_chemked_value)
-        
-        return dataset
-    
-    def _import_experiment_datapoints(self, raw, dataset, data, _parse_chemked_value):
-        """Import datapoints for experiment files from ChemKED dict."""
-        common = raw.get('common-properties') or {}
-
-        def _extract_meta_value(value):
-            if value is None:
-                return None
-            if isinstance(value, (int, float)):
-                return float(value)
-            if isinstance(value, str):
-                match = re.match(r"^\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", value)
-                return float(match.group(1)) if match else None
-            return None
-
-        def _normalize_quantity_meta(meta):
-            if not meta:
-                return {}
-
-            return {
-                'uncertainty_type': meta.get('uncertainty-type', ''),
-                'uncertainty': _extract_meta_value(meta.get('uncertainty')),
-                'upper_uncertainty': _extract_meta_value(meta.get('upper-uncertainty')),
-                'lower_uncertainty': _extract_meta_value(meta.get('lower-uncertainty')),
-                'evaluated_standard_deviation': _extract_meta_value(meta.get('evaluated-standard-deviation')),
-                'evaluated_standard_deviation_type': meta.get('evaluated-standard-deviation-type', ''),
-                'evaluated_standard_deviation_sourcetype': meta.get('evaluated-standard-deviation-sourcetype', ''),
-                'evaluated_standard_deviation_method': meta.get('evaluated-standard-deviation-method', ''),
-            }
-
-        def _merge_uncertainty_meta(meta, uncertainty, upper, lower, unc_type):
-            merged = dict(meta or {})
-            if uncertainty is not None and 'uncertainty' not in merged:
-                merged['uncertainty'] = uncertainty
-            if upper is not None and 'upper-uncertainty' not in merged:
-                merged['upper-uncertainty'] = upper
-            if lower is not None and 'lower-uncertainty' not in merged:
-                merged['lower-uncertainty'] = lower
-            if unc_type and 'uncertainty-type' not in merged:
-                merged['uncertainty-type'] = unc_type
-            return merged
-
-        def _create_quantity(value, units, meta=None):
-            normalized = _normalize_quantity_meta(meta)
-            if value is None and not normalized:
-                return None
-
-            return ValueWithUnit.objects.create(
-                value=value,
-                units=units or '',
-                uncertainty_type=normalized.get('uncertainty_type', ''),
-                uncertainty=normalized.get('uncertainty'),
-                upper_uncertainty=normalized.get('upper_uncertainty'),
-                lower_uncertainty=normalized.get('lower_uncertainty'),
-                evaluated_standard_deviation=normalized.get('evaluated_standard_deviation'),
-                evaluated_standard_deviation_type=normalized.get('evaluated_standard_deviation_type', ''),
-                evaluated_standard_deviation_sourcetype=normalized.get('evaluated_standard_deviation_sourcetype', ''),
-                evaluated_standard_deviation_method=normalized.get('evaluated_standard_deviation_method', ''),
-            )
-        
-        # Import initial composition
-        common_composition = self._import_composition_from_chemked(common.get('composition'))
-        
-        # Extract common scalar values
-        common_pressure = None
-        common_temperature = None
-        common_equiv_ratio = None
-        common_volume = None
-        common_residence_time = None
-        common_quantities = {}
-        
-        for key in ('pressure', 'temperature', 'equivalence-ratio', 'reactor-volume',
-                     'residence-time', 'volume'):
-            val_raw = common.get(key)
-            if val_raw is None:
-                continue
-            val, units, _unc = _parse_chemked_value(val_raw)
-            if val is None:
-                continue
-            common_quantities[key] = _create_quantity(val, units, _unc)
-            if key == 'pressure':
-                common_pressure = self._convert_to_si(val, units, 'pressure')
-            elif key == 'temperature':
-                common_temperature = self._convert_to_si(val, units, 'temperature')
-            elif key == 'equivalence-ratio':
-                common_equiv_ratio = val
-            elif key in ('reactor-volume', 'volume'):
-                common_volume = self._convert_volume_to_si(val, units)
-            elif key == 'residence-time':
-                common_residence_time = self._convert_to_si(val, units, 'time')
-        
-        # Build global uncertainty map from common-properties inline uncertainty
-        global_unc = {}
-        for key, val_raw in common.items():
-            if key in ('composition', 'ignition-type', '_pending_esd'):
-                continue
-            if isinstance(val_raw, list) and len(val_raw) > 1 and isinstance(val_raw[1], dict):
-                unc_dict = val_raw[1]
-                ref_name = key.replace('-', ' ')
-                unc_type = unc_dict.get('uncertainty-type', 'absolute')
-                
-                def _extract_unc_val(v):
-                    if v is None:
-                        return None
-                    if isinstance(v, (int, float)):
-                        return float(v)
-                    if isinstance(v, str):
-                        m = re.match(r"^\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", v)
-                        return float(m.group(1)) if m else None
-                    return None
-                
-                sym = _extract_unc_val(unc_dict.get('uncertainty'))
-                upper = _extract_unc_val(unc_dict.get('upper-uncertainty'))
-                lower = _extract_unc_val(unc_dict.get('lower-uncertainty'))
-                
-                if sym is not None or upper is not None or lower is not None:
-                    global_unc[ref_name] = {
-                        'uncertainty': sym, 'upper_uncertainty': upper,
-                        'lower_uncertainty': lower, 'type': unc_type,
-                    }
-        
-        # Create common properties record
-        if common_pressure is not None or common_equiv_ratio is not None or common_composition or common_volume is not None or common_residence_time is not None:
-            CommonProperties.objects.create(
-                dataset=dataset,
-                pressure=common_pressure,
-                pressure_quantity=common_quantities.get('pressure'),
-                composition=common_composition,
-                equivalence_ratio=common_equiv_ratio,
-                equivalence_ratio_quantity=common_quantities.get('equivalence-ratio'),
-                # The numbers are converted to SI above; the quantities keep the file's units.
-                reactor_volume=common_volume,
-                reactor_volume_units='m3' if common_volume is not None else '',
-                reactor_volume_quantity=common_quantities.get('reactor-volume') or common_quantities.get('volume'),
-                residence_time=common_residence_time,
-                residence_time_units='s' if common_residence_time is not None else '',
-                residence_time_quantity=common_quantities.get('residence-time'),
-                temperature=common_temperature,
-                temperature_quantity=common_quantities.get('temperature'),
-            )
-        
-        # Build composition uncertainty/ESD maps from common composition species
-        comp_unc_map = {}
-        esd_map = {}
-        comp_block = common.get('composition') or {}
-        for sp in comp_block.get('species', []):
-            sp_name = sp.get('species-name', '')
-            amount_list = sp.get('amount') or []
-            if isinstance(amount_list, list) and len(amount_list) > 1 and isinstance(amount_list[1], dict):
-                meta = amount_list[1]
-                unc_val = meta.get('uncertainty')
-                if unc_val is not None:
-                    if isinstance(unc_val, str):
-                        m = re.match(r"^\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", unc_val)
-                        unc_val = float(m.group(1)) if m else None
-                    elif isinstance(unc_val, (int, float)):
-                        unc_val = float(unc_val)
-                    if unc_val is not None:
-                        comp_unc_map[sp_name] = {
-                            'value': unc_val,
-                            'kind': meta.get('uncertainty-type', 'absolute'),
-                            'source_type': meta.get('uncertainty-sourcetype', ''),
-                        }
-                esd_val = meta.get('evaluated-standard-deviation')
-                if esd_val is not None:
-                    if isinstance(esd_val, (int, float)):
-                        esd_val = float(esd_val)
-                    esd_map[sp_name] = {
-                        'value': esd_val,
-                        'kind': meta.get('evaluated-standard-deviation-type', 'absolute'),
-                        'source_type': meta.get('evaluated-standard-deviation-sourcetype', ''),
-                        'method': meta.get('evaluated-standard-deviation-method', ''),
-                    }
-        
-        def _resolve_unc(dp_unc, reference):
-            ref = reference.lower()
-            unc = dp_unc.get(ref) or global_unc.get(ref)
-            if unc:
-                return unc['uncertainty'], unc['upper_uncertainty'], unc['lower_uncertainty'], unc['type']
-            return None, None, None, ''
-        
-        # Import datapoints
-        for dp in raw.get('datapoints', []):
-            temp_val, temp_units, temp_unc_dict = _parse_chemked_value(dp.get('temperature'))
-            pres_val, pres_units, pres_unc_dict = _parse_chemked_value(dp.get('pressure'))
-            ign_val, ign_units, ign_unc_dict = _parse_chemked_value(dp.get('ignition-delay'))
-            lbv_val, lbv_units, lbv_unc_dict = _parse_chemked_value(dp.get('laminar-burning-velocity'))
-            res_val, res_units, _res_unc = _parse_chemked_value(dp.get('residence-time'))
-            equiv_val, _eu, _eunc = _parse_chemked_value(dp.get('equivalence-ratio'))
-            
-            # Build per-datapoint uncertainty from inline dicts
-            dp_uncertainties = {}
-            for prop_key, unc_d in [('temperature', temp_unc_dict), ('pressure', pres_unc_dict),
-                                     ('ignition delay', ign_unc_dict),
-                                     ('laminar burning velocity', lbv_unc_dict)]:
-                if unc_d:
-                    unc_type = unc_d.get('uncertainty-type', 'absolute')
-                    
-                    def _ext(v):
-                        if v is None:
-                            return None
-                        if isinstance(v, (int, float)):
-                            return float(v)
-                        if isinstance(v, str):
-                            m = re.match(r"^\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", v)
-                            return float(m.group(1)) if m else None
-                        return None
-                    
-                    dp_uncertainties[prop_key] = {
-                        'uncertainty': _ext(unc_d.get('uncertainty')),
-                        'upper_uncertainty': _ext(unc_d.get('upper-uncertainty')),
-                        'lower_uncertainty': _ext(unc_d.get('lower-uncertainty')),
-                        'type': unc_type,
-                    }
-            
-            # Convert to SI
-            temp_si = self._convert_to_si(temp_val, temp_units, 'temperature') if temp_val else (common_temperature or 0)
-            pres_si = self._convert_to_si(pres_val, pres_units, 'pressure') if pres_val else (common_pressure or 0)
-            res_si = self._convert_to_si(res_val, res_units, 'time') if res_val else None
-            
-            # Resolve uncertainties
-            temp_unc, temp_upper, temp_lower, temp_unc_type = _resolve_unc(dp_uncertainties, 'temperature')
-            press_unc, press_upper, press_lower, press_unc_type = _resolve_unc(dp_uncertainties, 'pressure')
-            temp_quantity = _create_quantity(
-                temp_val,
-                temp_units,
-                _merge_uncertainty_meta(temp_unc_dict, temp_unc, temp_upper, temp_lower, temp_unc_type),
-            )
-            pressure_quantity = _create_quantity(
-                pres_val,
-                pres_units,
-                _merge_uncertainty_meta(pres_unc_dict, press_unc, press_upper, press_lower, press_unc_type),
-            )
-            
-            datapoint = ExperimentDatapoint.objects.create(
-                dataset=dataset,
-                temperature=temp_si,
-                temperature_quantity=temp_quantity,
-                pressure=pres_si,
-                pressure_quantity=pressure_quantity,
-                equivalence_ratio=equiv_val or common_equiv_ratio,
-                equivalence_ratio_quantity=_create_quantity(equiv_val, _eu, _eunc),
-                residence_time=res_si,
-                residence_time_units='s' if res_si else '',
-            )
-            
-            # Ignition delay
-            if ign_val is not None:
-                ign_si = self._convert_to_si(ign_val, ign_units, 'time')
-                ign_unc, ign_upper, ign_lower, ign_unc_type = _resolve_unc(dp_uncertainties, 'ignition delay')
-                ign_quantity = _create_quantity(
-                    ign_val,
-                    ign_units,
-                    _merge_uncertainty_meta(ign_unc_dict, ign_unc, ign_upper, ign_lower, ign_unc_type),
-                )
-                IgnitionDelayDatapoint.objects.create(
-                    datapoint=datapoint,
-                    ignition_delay=ign_si,
-                    ignition_delay_quantity=ign_quantity,
-                )
-            
-            # Laminar burning velocity
-            if lbv_val is not None:
-                lbv_si = self._convert_to_si(lbv_val, lbv_units, 'velocity')
-                lbv_unc, lbv_upper, lbv_lower, lbv_unc_type = _resolve_unc(dp_uncertainties, 'laminar burning velocity')
-                lbv_quantity = _create_quantity(
-                    lbv_val,
-                    lbv_units,
-                    _merge_uncertainty_meta(lbv_unc_dict, lbv_unc, lbv_upper, lbv_lower, lbv_unc_type),
-                )
-                LaminarBurningVelocityMeasurementDatapoint.objects.create(
-                    datapoint=datapoint,
-                    laminar_burning_velocity=lbv_si,
-                    laminar_burning_velocity_quantity=lbv_quantity,
-                )
-            
-            # Per-datapoint composition (measured species concentrations)
-            dp_comp = dp.get('composition') or dp.get('measured-composition')
-            if dp_comp and isinstance(dp_comp, dict) and dp_comp.get('species'):
-                dp_composition = self._import_composition_from_chemked(
-                    dp_comp, comp_unc_map=comp_unc_map, esd_map=esd_map
-                )
-                if dp_composition:
-                    datapoint.composition = dp_composition
-                    datapoint.save()
-    
-    def _import_kdet_datapoints(self, raw, dataset, data, _parse_chemked_value):
-        """Import datapoints for kdetermination files from ChemKED dict."""
-        common = raw.get('common-properties') or {}
-        
-        # Extract evaluated standard deviation from common properties
-        common_eval_std_dev = None
-        common_eval_std_dev_type = ''
-        common_eval_std_dev_sourcetype = ''
-        
-        for key, val_raw in common.items():
-            if isinstance(val_raw, list) and len(val_raw) > 1 and isinstance(val_raw[1], dict):
-                meta = val_raw[1]
-                esd = meta.get('evaluated-standard-deviation')
-                if esd is not None:
-                    common_eval_std_dev = float(esd) if isinstance(esd, (int, float)) else None
-                    common_eval_std_dev_type = meta.get('evaluated-standard-deviation-type', 'absolute')
-                    common_eval_std_dev_sourcetype = meta.get('evaluated-standard-deviation-sourcetype', '')
-        
-        # Also check for top-level ESD in common that isn't inline on a property
-        # (e.g., standalone ESD for rate coefficient)
-        for key, val_raw in common.items():
-            if key in ('composition', 'ignition-type', '_pending_esd'):
-                continue
-            if isinstance(val_raw, list) and len(val_raw) > 1 and isinstance(val_raw[1], dict):
-                meta = val_raw[1]
-                esd = meta.get('evaluated-standard-deviation')
-                if esd is not None and common_eval_std_dev is None:
-                    if isinstance(esd, str):
-                        m = re.match(r"^\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", esd)
-                        common_eval_std_dev = float(m.group(1)) if m else None
-                    else:
-                        common_eval_std_dev = float(esd)
-                    common_eval_std_dev_type = meta.get('evaluated-standard-deviation-type', 'absolute')
-                    common_eval_std_dev_sourcetype = meta.get('evaluated-standard-deviation-sourcetype', '')
-        
-        # Common pressure
-        common_pressure_si = None
-        pval, punits, _punc = _parse_chemked_value(common.get('pressure'))
-        if pval is not None:
-            common_pressure_si = self._convert_to_si(pval, punits, 'pressure')
-        
-        # Reaction info
-        reaction_str = ' / '.join(rxn.preferred_key for rxn in data.reactions) if data.reactions else ''
-        reaction_order = data.reaction.order if data.reaction else None
-        bulk_gas = ', '.join(filter(None, (rxn.bulk_gas for rxn in data.reactions))) if data.reactions else ''
-        method_str = data.method or ''
-        
-        for dp in raw.get('datapoints', []):
-            temp_val, temp_units, _tunc = _parse_chemked_value(dp.get('temperature'))
-            pres_val, pres_units, _punc = _parse_chemked_value(dp.get('pressure'))
-            rc_val, rc_units, rc_unc_dict = _parse_chemked_value(dp.get('rate-coefficient'))
-            br_val, br_units, br_unc_dict = _parse_chemked_value(dp.get('branching-ratio'))
-            
-            # Determine measurement type and values
-            if br_val is not None:
-                meas_val, meas_units, meas_unc_dict = br_val, br_units or 'unitless', br_unc_dict
-                measurement_type = MeasurementType.BRANCHING_RATIO
-            elif rc_val is not None:
-                meas_val, meas_units, meas_unc_dict = rc_val, rc_units or 'cm3 mol-1 s-1', rc_unc_dict
-                measurement_type = MeasurementType.RATE_COEFFICIENT
-            else:
-                continue
-            
-            # Parse inline uncertainty
-            rc_uncertainty = None
-            rc_upper = None
-            rc_lower = None
-            rc_unc_type = ''
-            dp_eval_std_dev = None
-            dp_eval_std_dev_type = ''
-            dp_eval_std_dev_sourcetype = ''
-            
-            if meas_unc_dict:
-                rc_unc_type = meas_unc_dict.get('uncertainty-type', 'absolute')
-                
-                def _ext(v):
-                    if v is None:
-                        return None
-                    if isinstance(v, (int, float)):
-                        return float(v)
-                    if isinstance(v, str):
-                        m = re.match(r"^\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", v)
-                        return float(m.group(1)) if m else None
-                    return None
-                
-                rc_uncertainty = _ext(meas_unc_dict.get('uncertainty'))
-                rc_upper = _ext(meas_unc_dict.get('upper-uncertainty'))
-                rc_lower = _ext(meas_unc_dict.get('lower-uncertainty'))
-                
-                # Per-datapoint ESD from inline dict
-                esd_raw = meas_unc_dict.get('evaluated-standard-deviation')
-                if esd_raw is not None:
-                    dp_eval_std_dev = _ext(esd_raw)
-                    dp_eval_std_dev_type = meas_unc_dict.get('evaluated-standard-deviation-type', 'absolute')
-                    dp_eval_std_dev_sourcetype = meas_unc_dict.get('evaluated-standard-deviation-sourcetype', '')
-            
-            # Convert temperature/pressure to SI
-            temp_si = self._convert_to_si(temp_val, temp_units, 'temperature') if temp_val else 0
-            if pres_val is not None:
-                pressure_si = self._convert_to_si(pres_val, pres_units, 'pressure')
-            else:
-                pressure_si = common_pressure_si
-            
-            # Create ValueWithUnit for rate coefficient
-            eff_esd = dp_eval_std_dev if dp_eval_std_dev is not None else common_eval_std_dev
-            eff_esd_type = dp_eval_std_dev_type or common_eval_std_dev_type
-            eff_esd_sourcetype = dp_eval_std_dev_sourcetype or common_eval_std_dev_sourcetype
-            
-            rc_vu = ValueWithUnit.objects.create(
-                value=meas_val,
-                units=meas_units,
-                uncertainty=rc_uncertainty,
-                upper_uncertainty=rc_upper,
-                lower_uncertainty=rc_lower,
-                uncertainty_type=rc_unc_type,
-                evaluated_standard_deviation=eff_esd,
-                evaluated_standard_deviation_type=eff_esd_type,
-                evaluated_standard_deviation_sourcetype=eff_esd_sourcetype,
-            )
-            
-            # Create temperature ValueWithUnit
-            temp_vu = None
-            if temp_val is not None:
-                temp_vu = ValueWithUnit.objects.create(value=temp_val, units=temp_units or 'K')
-            
-            # Create pressure ValueWithUnit
-            pressure_vu = None
-            if pres_val is not None:
-                pressure_vu = ValueWithUnit.objects.create(value=pres_val, units=pres_units or 'atm')
-            
-            datapoint = ExperimentDatapoint.objects.create(
-                dataset=dataset,
-                temperature=temp_si,
-                temperature_quantity=temp_vu,
-                pressure=pressure_si or 0,
-                pressure_quantity=pressure_vu,
-            )
-            
-            RateCoefficientDatapoint.objects.create(
-                datapoint=datapoint,
-                measurement_type=measurement_type,
-                rate_coefficient=meas_val,
-                rate_coefficient_units=meas_units,
-                rate_coefficient_quantity=rc_vu,
-                reaction=reaction_str,
-                reaction_order=reaction_order,
-                bulk_gas=bulk_gas,
-                method=method_str,
-            )
-    
-    def _import_tdet_datapoints(self, raw, dataset, _parse_chemked_value):
-        """Import datapoints for tdetermination files from ChemKED dict."""
-        for dp in raw.get('datapoints', []):
-            temp_val, temp_units, _tunc = _parse_chemked_value(dp.get('temperature'))
-            temp_si = self._convert_to_si(temp_val, temp_units, 'temperature') if temp_val else 0
-            
-            ExperimentDatapoint.objects.create(
-                dataset=dataset,
-                temperature=temp_si,
-                pressure=0,
-            )
-    
-    def _import_composition_from_chemked(self, comp_data, comp_unc_map=None, esd_map=None):
-        """Import a ChemKED composition block into a Composition model."""
-        if not comp_data or not isinstance(comp_data, dict):
-            return None
-        
-        species_list = comp_data.get('species') or []
-        if not species_list:
-            return None
-        
-        kind_str = comp_data.get('kind', 'mole fraction')
-        kind_map = {
-            'mole fraction': CompositionKind.MOLE_FRACTION,
-            'mass fraction': CompositionKind.MASS_FRACTION,
-            'mole percent': CompositionKind.MOLE_PERCENT,
-        }
-        comp_kind = kind_map.get(kind_str, CompositionKind.MOLE_FRACTION)
-        
-        composition = Composition.objects.create(kind=comp_kind)
-        
-        for sp in species_list:
-            sp_name = sp.get('species-name', '')
-            amount_list = sp.get('amount') or []
-            amount_val = 0.0
-            if isinstance(amount_list, list) and amount_list:
-                try:
-                    amount_val = float(amount_list[0])
-                except (ValueError, TypeError):
-                    pass
-            elif isinstance(amount_list, (int, float)):
-                amount_val = float(amount_list)
-            
-            # Species uncertainty from inline amount dict or comp_unc_map
-            unc_value = None
-            unc_type = ''
-            unc_sourcetype = ''
-            if isinstance(amount_list, list) and len(amount_list) > 1 and isinstance(amount_list[1], dict):
-                meta = amount_list[1]
-                unc_raw = meta.get('uncertainty')
-                if unc_raw is not None:
-                    unc_value = float(unc_raw) if isinstance(unc_raw, (int, float)) else None
-                    unc_type = meta.get('uncertainty-type', '')
-                    unc_sourcetype = meta.get('uncertainty-sourcetype', '')
-            if unc_value is None and comp_unc_map and sp_name in comp_unc_map:
-                cu = comp_unc_map[sp_name]
-                unc_value = cu['value']
-                unc_type = cu['kind']
-                unc_sourcetype = cu.get('source_type', '')
-            
-            # ESD from inline or esd_map
-            esd_value = None
-            esd_type = ''
-            esd_sourcetype = ''
-            esd_method = ''
-            if isinstance(amount_list, list) and len(amount_list) > 1 and isinstance(amount_list[1], dict):
-                meta = amount_list[1]
-                esd_raw = meta.get('evaluated-standard-deviation')
-                if esd_raw is not None:
-                    esd_value = float(esd_raw) if isinstance(esd_raw, (int, float)) else None
-                    esd_type = meta.get('evaluated-standard-deviation-type', '')
-                    esd_sourcetype = meta.get('evaluated-standard-deviation-sourcetype', '')
-                    esd_method = meta.get('evaluated-standard-deviation-method', '')
-            if esd_value is None and esd_map and sp_name in esd_map:
-                e = esd_map[sp_name]
-                esd_value = e['value']
-                esd_type = e['kind']
-                esd_sourcetype = e.get('source_type', '')
-                esd_method = e.get('method', '')
-            
-            CompositionSpecies.objects.get_or_create(
-                composition=composition,
-                species_name=sp_name,
-                inchi=sp.get('InChI', ''),
-                smiles=sp.get('SMILES', ''),
-                defaults={
-                    'chem_name': sp.get('chem-name', ''),
-                    'cas': sp.get('CAS', ''),
-                    'amount': amount_val,
-                    'amount_uncertainty': unc_value,
-                    'amount_uncertainty_type': unc_type or '',
-                    'amount_uncertainty_sourcetype': unc_sourcetype or '',
-                    'amount_evaluated_standard_deviation': esd_value,
-                    'amount_evaluated_standard_deviation_type': esd_type or '',
-                    'amount_evaluated_standard_deviation_sourcetype': esd_sourcetype or '',
-                    'amount_evaluated_standard_deviation_method': esd_method or '',
-                }
-            )
-        
-        return composition
-    
-    def _convert_volume_to_si(self, value, units):
-        """Convert volume to SI units (m³)."""
-        try:
-            from pint import UnitRegistry
-            ureg = UnitRegistry()
-            
-            units = units.strip()
-            # Handle common volume unit variations
-            unit_map = {
-                'cm3': 'cm**3',
-                'cm^3': 'cm**3',
-                'ml': 'mL',
-                'l': 'L',
-                'm3': 'm**3',
-                'm^3': 'm**3',
-            }
-            units_key = units.lower()
-            if units_key in unit_map:
-                units = unit_map[units_key]
-            
-            quantity = ureg.Quantity(value, units)
-            return quantity.to('m**3').magnitude
-        except Exception as e:
-            logger.warning(f"Could not convert volume {value} {units} to SI: {e}")
-            return value
-    
-    def _convert_to_si(self, value, units, quantity_type):
-        """Convert a value to SI units using pint."""
-        try:
-            from pint import UnitRegistry
-            ureg = UnitRegistry()
-            
-            # Handle common unit variations
-            units = units.strip()
-            unit_map = {
-                'torr': 'torr',
-                'mmhg': 'mmHg',
-                'mm hg': 'mmHg',
-                'bar': 'bar',
-                'atm': 'atm',
-            }
-            units_key = units.lower()
-            if units_key in unit_map:
-                units = unit_map[units_key]
-            
-            # Create quantity and convert
-            quantity = ureg.Quantity(value, units)
-            
-            if quantity_type == 'temperature':
-                return quantity.to('kelvin').magnitude
-            elif quantity_type == 'pressure':
-                return quantity.to('pascal').magnitude
-            elif quantity_type == 'time':
-                return quantity.to('second').magnitude
-            elif quantity_type == 'velocity':
-                return quantity.to('meter / second').magnitude
-            else:
-                return value
-        except Exception as e:
-            logger.warning(f"Could not convert {value} {units} to SI: {e}")
-            return value
-
-    @transaction.atomic
-    def _import_speciation_dict(self, chemked_dict, dataset_name, file_author=''):
-        """Store a ChemKED speciation measurement as sync_chemked does, keeping every field."""
-        from .management.commands.sync_chemked import store_chemked_data
-
-        problems = []
-        dataset = store_chemked_data(chemked_dict, dataset_name, problems.append)
-        for problem in problems:
-            logger.warning("%s", problem)
-        if file_author:
-            author, _ = FileAuthor.objects.get_or_create(name=file_author, defaults={'orcid': ''})
-            dataset.file_authors.add(author)
-        return dataset
-
-    def _import_chemked(self, ck, original_filename):
-        """Import a ChemKED object into the database."""
-        if ck.experiment_type == ExperimentType.SPECIATION_MEASUREMENT:
-            return self._import_speciation_dict(ck._properties, original_filename)
-        
-        # Get or create apparatus
-        apparatus, _ = Apparatus.objects.get_or_create(
-            kind=ck.apparatus.kind or ApparatusKind.SHOCK_TUBE,
-            institution=ck.apparatus.institution or '',
-            facility=ck.apparatus.facility or '',
-        )
-        
-        # Create or update dataset (allow re-upload of existing files)
-        dataset, created = ExperimentDataset.objects.update_or_create(
-            chemked_file_path=original_filename,
-            defaults=dict(
-                file_version=ck.file_version or 0,
-                chemked_version=ck.chemked_version or '0.4.1',
-                experiment_type=ck.experiment_type or ExperimentType.IGNITION_DELAY,
-                apparatus=apparatus,
-                reference_doi=ck.reference.doi or '',
-                reference_journal=ck.reference.journal or '',
-                reference_year=ck.reference.year,
-                reference_volume=ck.reference.volume,
-                reference_pages=ck.reference.pages or '',
-                reference_detail=ck.reference.detail or '',
-            ),
-        )
-        
-        # If updating, clear old related objects so they get re-created
-        if not created:
-            dataset.datapoints.all().delete()
-            dataset.file_authors.clear()
-            dataset.reference_authors.clear()
-            if hasattr(dataset, 'common_properties') and dataset.common_properties:
-                dataset.common_properties.delete()
-        
-        # Add file authors
-        for author in ck.file_authors or []:
-            if isinstance(author, dict) and author.get('name'):
-                fa, created = FileAuthor.objects.get_or_create(
-                    name=author['name'],
-                    defaults={'orcid': author.get('ORCID', '')},
-                )
-                if not created and author.get('ORCID') and not fa.orcid:
-                    fa.orcid = author['ORCID']
-                    fa.save(update_fields=['orcid'])
-                dataset.file_authors.add(fa)
-        
-        # Add reference authors
-        for author in ck.reference.authors or []:
-            if isinstance(author, dict) and author.get('name'):
-                ra, _ = ReferenceAuthor.objects.get_or_create(
-                    name=author['name'],
-                    orcid=author.get('ORCID', ''),
-                )
-                dataset.reference_authors.add(ra)
-        
-        # Process datapoints
-        common_composition = None
-        common_composition_type = None
-        
-        for dp in ck.datapoints:
-            # Handle composition
-            composition = None
-            if dp.composition:
-                # Check if same as common composition
-                if common_composition is None:
-                    common_composition_type = dp.composition_type
-                    common_composition = Composition.objects.create(
-                        kind=dp.composition_type or CompositionKind.MOLE_FRACTION
-                    )
-                    for species_name, species in dp.composition.items():
-                        CompositionSpecies.objects.create(
-                            composition=common_composition,
-                            species_name=species_name,
-                            inchi=species.InChI or '',
-                            smiles=species.SMILES or '',
-                            amount=species.amount.magnitude if hasattr(species.amount, 'magnitude') else species.amount,
-                        )
-                composition = common_composition
-            
-            # Parse quantities with units
-            temp_val = dp.temperature.magnitude if hasattr(dp.temperature, 'magnitude') else dp.temperature
-            temp_unit = str(dp.temperature.units) if hasattr(dp.temperature, 'units') else 'K'
-            
-            press_val = dp.pressure.magnitude if hasattr(dp.pressure, 'magnitude') else dp.pressure
-            press_unit = str(dp.pressure.units) if hasattr(dp.pressure, 'units') else 'Pa'
-            
-            # Convert to SI
-            try:
-                from pint import UnitRegistry
-                ureg = UnitRegistry()
-                si_temp = (temp_val * ureg(temp_unit)).to('kelvin').magnitude
-                si_press = (press_val * ureg(press_unit)).to('pascal').magnitude
-            except:
-                si_temp = temp_val
-                si_press = press_val
-            
-            # Create ValueWithUnit objects
-            temp_quantity = ValueWithUnit.objects.create(value=temp_val, units=temp_unit)
-            press_quantity = ValueWithUnit.objects.create(value=press_val, units=press_unit)
-            
-            # Create datapoint
-            datapoint = ExperimentDatapoint.objects.create(
-                dataset=dataset,
-                temperature=si_temp,
-                temperature_quantity=temp_quantity,
-                pressure=si_press,
-                pressure_quantity=press_quantity,
-                equivalence_ratio=_unwrap_equiv(dp.equivalence_ratio),
-                composition=composition,
-            )
-            
-            # Create ignition delay extension if applicable
-            if hasattr(dp, 'ignition_delay') and dp.ignition_delay is not None:
-                ign_val = dp.ignition_delay.magnitude if hasattr(dp.ignition_delay, 'magnitude') else dp.ignition_delay
-                ign_unit = str(dp.ignition_delay.units) if hasattr(dp.ignition_delay, 'units') else 's'
-                
-                try:
-                    si_ign = (ign_val * ureg(ign_unit)).to('second').magnitude
-                except:
-                    si_ign = ign_val
-                
-                ign_quantity = ValueWithUnit.objects.create(value=ign_val, units=ign_unit)
-                
-                ign_target = ''
-                ign_type = ''
-                if dp.ignition_type:
-                    ign_target = _normalize_ignition_target(dp.ignition_type.get('target', ''))
-                    ign_type = dp.ignition_type.get('type', '')
-                
-                IgnitionDelayDatapoint.objects.create(
-                    datapoint=datapoint,
-                    ignition_delay=si_ign,
-                    ignition_delay_quantity=ign_quantity,
-                    ignition_target=ign_target,
-                    ignition_type=ign_type,
-                )
-        
-        # Create common properties
-        if common_composition:
-            # Get ignition info from first datapoint
-            first_dp = ck.datapoints[0] if ck.datapoints else None
-            ign_target = ''
-            ign_type = ''
-            if first_dp and first_dp.ignition_type:
-                ign_target = _normalize_ignition_target(first_dp.ignition_type.get('target', ''))
-                ign_type = first_dp.ignition_type.get('type', '')
-            
-            CommonProperties.objects.create(
-                dataset=dataset,
-                composition=common_composition,
-                ignition_target=ign_target,
-                ignition_type=ign_type,
-            )
-        
-        return dataset
-
 
 class DatasetExportView(View):
     """
@@ -3929,7 +2282,8 @@ class DatasetExportView(View):
                 'reference_authors',
                 'datapoints',
                 'datapoints__ignition_delay',
-                'datapoints__composition__species',
+                'datapoints__composition__species__thermo_data',
+                'common_properties__composition__species__thermo_data',
                 'datapoints__time_histories',
                 'datapoints__volume_history',
                 'datapoints__rcm_data',
@@ -4070,39 +2424,31 @@ class DatasetExportView(View):
     
     def _dataset_to_chemked_dict(self, dataset):
         """Convert database dataset to ChemKED dictionary."""
-        # File authors
-        file_authors = []
-        for fa in dataset.file_authors.all():
-            author = {'name': fa.name}
-            if fa.orcid:
-                author['ORCID'] = fa.orcid
-            file_authors.append(author)
-        
-        if not file_authors:
-            file_authors = [{'name': 'Database Export'}]
-        
-        # Reference authors
-        ref_authors = []
-        for ra in dataset.reference_authors.all():
-            author = {'name': ra.name}
-            if ra.orcid:
-                author['ORCID'] = ra.orcid
-            ref_authors.append(author)
-        
-        if not ref_authors:
-            ref_authors = [{'name': 'Unknown'}]
-        
+        def _authors(rows):
+            """ChemKED authors (a name and an optional ORCID), in the order of the file."""
+            return [
+                {'name': row.name, **({'ORCID': row.orcid} if row.orcid else {})}
+                for row in rows
+            ]
+
+        file_authors = _authors(dataset.ordered_file_authors())
+        ref_authors = _authors(dataset.ordered_reference_authors())
+
         common = getattr(dataset, 'common_properties', None)
 
-        # Ignition type from common properties
+        def _ignition_type(target, kind, amount):
+            """A ChemKED ignition-type block, or None when it gives nothing."""
+            block = {k: v for k, v in (('target', target), ('type', kind)) if v}
+            if amount is not None:
+                block['amount'] = amount
+            return block or None
+
         ignition_type = None
-        if common and (common.ignition_target or common.ignition_type):
-            ignition_type = {}
-            if common.ignition_target:
-                ignition_type['target'] = common.ignition_target
-            if common.ignition_type:
-                ignition_type['type'] = common.ignition_type
-        
+        if common:
+            ignition_type = _ignition_type(
+                common.ignition_target, common.ignition_type, common.ignition_amount
+            )
+
         # Build datapoints
         datapoints = []
 
@@ -4209,11 +2555,9 @@ class DatasetExportView(View):
             if temp_entry:
                 dp_dict['temperature'] = temp_entry
             
-            # Pressure (omit placeholder 0.0)
-            pressure_fallback = dp.pressure if dp.pressure and dp.pressure != 0.0 else None
             pressure_entry = _serialize_quantity(
                 dp.pressure_quantity,
-                fallback_value=pressure_fallback,
+                fallback_value=dp.pressure,
                 fallback_units='pascal',
             )
             if pressure_entry:
@@ -4237,10 +2581,11 @@ class DatasetExportView(View):
             # RCM files give it per datapoint only)
             point_ignition_type = None
             if hasattr(dp, 'ignition_delay') and dp.ignition_delay:
-                point_ignition_type = {k: v for k, v in {
-                    'target': dp.ignition_delay.get_ignition_target(),
-                    'type': dp.ignition_delay.get_ignition_type(),
-                }.items() if v}
+                point_ignition_type = _ignition_type(
+                    dp.ignition_delay.get_ignition_target(),
+                    dp.ignition_delay.get_ignition_type(),
+                    dp.ignition_delay.get_ignition_amount(),
+                )
             if point_ignition_type and point_ignition_type != ignition_type:
                 dp_dict['ignition-type'] = point_ignition_type
             elif ignition_type:
@@ -4258,12 +2603,13 @@ class DatasetExportView(View):
                     dp_dict['ignition-delay'] = ign_entry
 
             # Time histories (e.g. the volume profile of a constant U-V reactor). The
-            # importer stores the rows as [time, quantity].
+            # importer stores the rows as [time, quantity, uncertainty].
             time_histories = [
                 {
                     'type': th.history_type,
                     'time': {'units': th.time_units, 'column': 0},
                     'quantity': {'units': th.quantity_units, 'column': 1},
+                    **self._time_history_uncertainty(th),
                     'values': (
                         th.values if th.values is not None else {'filename': th.source_filename}
                     ),
@@ -4308,26 +2654,6 @@ class DatasetExportView(View):
                 except dp.__class__.laminar_burning_velocity_measurement.RelatedObjectDoesNotExist:
                     pass
 
-            # Measured quantity (for kdetermination files)
-            if hasattr(dp, 'rate_coefficient'):
-                try:
-                    rc = dp.rate_coefficient
-                    if rc and rc.rate_coefficient is not None:
-                        yaml_key = (
-                            'branching-ratio'
-                            if rc.measurement_type == MeasurementType.BRANCHING_RATIO
-                            else 'rate-coefficient'
-                        )
-                        rc_entry = _serialize_quantity(
-                            rc.rate_coefficient_quantity,
-                            fallback_value=rc.rate_coefficient,
-                            fallback_units=rc.rate_coefficient_units,
-                        )
-                        if rc_entry:
-                            dp_dict[yaml_key] = rc_entry
-                except dp.__class__.rate_coefficient.RelatedObjectDoesNotExist:
-                    pass
-
             measurement = getattr(dp, 'speciation_measurement', None)
             if measurement:
                 dp_dict.update(self._speciation_entries(measurement, _serialize_quantity))
@@ -4340,72 +2666,104 @@ class DatasetExportView(View):
 
             datapoints.append(dp_dict)
         
-        # Ensure experiment-type is a plain string (not Django TextChoices enum)
-        exp_type = dataset.experiment_type or 'ignition delay'
-        exp_type_str = f"{exp_type}"  # Force plain str from TextChoices
-
+        apparatus = dataset.apparatus
+        # The export writes the ChemKED 0.5 structure, whatever version the source file gave.
+        # Empty keys are left out (PyKED looks up even an empty DOI and then fails), and no
+        # value is invented for a missing one: PyKED then reports what the dataset lacks.
         chemked_dict = {
             'file-version': dataset.file_version or 0,
-            'chemked-version': dataset.chemked_version or '0.4.1',
+            'chemked-version': CHEMKED_VERSION,
             'file-authors': file_authors,
-            # Empty fields are left out: PyKED looks up even an empty DOI and then fails.
             'reference': {k: v for k, v in {
-                'doi': dataset.reference_doi or '',
+                'doi': dataset.reference_doi,
                 'authors': ref_authors,
-                'journal': dataset.reference_journal or '',
-                'year': dataset.reference_year or 2020,
-                'pages': dataset.reference_pages or '',
-                'detail': dataset.reference_detail or '',
-            }.items() if v},
-            'experiment-type': exp_type_str,
+                'journal': dataset.reference_journal,
+                'year': dataset.reference_year,
+                'volume': dataset.reference_volume,
+                'pages': dataset.reference_pages,
+                'detail': dataset.reference_detail,
+            }.items() if v not in (None, '', [])},
+            'experiment-type': f"{dataset.experiment_type}",
             'apparatus': {k: v for k, v in {
-                'kind': f"{dataset.apparatus.kind}" if dataset.apparatus else 'shock tube',
-                'institution': dataset.apparatus.institution if dataset.apparatus else '',
-                'facility': dataset.apparatus.facility if dataset.apparatus else '',
+                'kind': f"{apparatus.kind}" if apparatus else '',
+                'institution': apparatus.institution if apparatus else '',
+                'facility': apparatus.facility if apparatus else '',
             }.items() if v},
             'datapoints': datapoints,
         }
         if common_properties:
             chemked_dict['common-properties'] = common_properties
-        
-        if dataset.reference_volume:
-            chemked_dict['reference']['volume'] = dataset.reference_volume
+
+        if dataset.method:
+            chemked_dict['method'] = dataset.method
 
         if dataset.comments:
             comments = dataset.comments
             chemked_dict['comments'] = [comments] if isinstance(comments, str) else list(comments)
 
-        # For rate coefficient experiments, add reaction and method info
-        if exp_type_str == 'rate coefficient':
-            first_dp = dataset.datapoints.first()
-            if first_dp:
-                try:
-                    rc = first_dp.rate_coefficient
-                    if rc:
-                        if rc.reaction:
-                            chemked_dict['reaction'] = rc.reaction
-                        if rc.method:
-                            chemked_dict['method'] = rc.method
-                        if rc.bulk_gas:
-                            chemked_dict['bulk-gas'] = rc.bulk_gas
-                except first_dp.__class__.rate_coefficient.RelatedObjectDoesNotExist:
-                    pass
-
-            # Fallback: extract reaction from reference_detail if not found
-            if 'reaction' not in chemked_dict and dataset.reference_detail:
-                import re as _re
-                m = _re.search(r'Reaction:\s*(.+)', dataset.reference_detail)
-                if m:
-                    chemked_dict['reaction'] = m.group(1).strip()
-
         return chemked_dict
+
+    @staticmethod
+    def _time_history_uncertainty(history):
+        """The uncertainty of a time history as ChemKED writes it ({} when it has none)."""
+        if not history.uncertainty_type:
+            return {}
+        if history.uncertainty_column is not None:
+            return {'uncertainty': {
+                'type': history.uncertainty_type,
+                'column': history.uncertainty_column,
+                'units': history.uncertainty_units,
+            }}
+        return {'uncertainty': {
+            'type': history.uncertainty_type, 'value': history.uncertainty_value,
+        }}
+
+    @staticmethod
+    def _species_identifiers(sp):
+        """The identifiers the source file gave for a species (InChI, SMILES or atomic-composition).
+
+        The app derives a SMILES and an atomic composition from an InChI; ChemKED allows only
+        one identifier per species, so the derived ones are not written.
+        """
+        values = {
+            'InChI': sp.inchi,
+            'SMILES': sp.smiles,
+            'atomic-composition': getattr(sp, 'atomic_composition', None),
+        }
+        return {key: values[key] for key in sp.chemked_identifiers or [] if values.get(key)}
+
+    @staticmethod
+    def _species_thermo(sp):
+        """The NASA polynomial of a species as ChemKED writes it, or None."""
+        try:
+            thermo = sp.thermo_data
+        except CompositionSpecies.thermo_data.RelatedObjectDoesNotExist:
+            return None
+        data = [getattr(thermo, f'coeff_{i}') for i in range(1, 15)]
+        t_ranges = [thermo.t_range_1, thermo.t_range_2, thermo.t_range_3]
+        if any(c is None for c in data) or not all(t_ranges):
+            return None
+
+        def number(text):
+            try:
+                value = float(text)
+            except ValueError:
+                return text
+            return int(value) if value.is_integer() else value
+
+        entry = {'T_ranges': [number(t) for t in t_ranges], 'data': data}
+        if thermo.note:
+            entry['note'] = thermo.note
+        return entry
 
     @staticmethod
     def _composition_species_entry(sp):
         """A composition species as ChemKED writes it, with the uncertainty of its amount."""
         entry = {'species-name': sp.species_name}
-        if sp.inchi:
-            entry['InChI'] = sp.inchi
+        entry.update(DatasetExportView._species_identifiers(sp))
+        thermo = DatasetExportView._species_thermo(sp)
+        if thermo:
+            entry['thermo'] = thermo
         metadata = {}
         # PyKED cannot read an uncertainty without its type
         if sp.amount_uncertainty_type:
@@ -4467,11 +2825,8 @@ class DatasetExportView(View):
         for profile in measurement.concentration_profiles.all():
             species = profile.species
             entry = {'species-name': species.species_name if species else ''}
-            # SMILES derived from the InChI on import is not the file's
-            if species and species.inchi:
-                entry['InChI'] = species.inchi
-            elif species and species.smiles:
-                entry['SMILES'] = species.smiles
+            if species:
+                entry.update(DatasetExportView._species_identifiers(species))
             entry['quantity'] = {'units': profile.quantity_units}
             entry['values'] = stored_rows(profile.values)
             uncertainty = profile_uncertainty_block(profile)

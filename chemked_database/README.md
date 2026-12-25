@@ -1,26 +1,42 @@
 # ChemKED Database App
 
-This app provides Django models for storing ChemKED experimental data (currently focused on ignition-delay datasets) with support for complex structures like common-properties, time histories, and RCM data.
+This app stores ChemKED experimental data in Django models. The models follow the
+ChemKED 0.5 schema of PyKED (`PyKED/src/pyked/schemas/`) and hold nothing outside it.
 
 ## What’s modeled
 
-- **Datasets** (`ExperimentDataset`) representing one ChemKED YAML file
-- **Datapoints** (`ExperimentDatapoint`) representing individual measurements
-- **Compositions** (`Composition`) with normalized species rows
-- **Ignition delay datapoints** (`IgnitionDelayDatapoint`) for ignition-delay-specific fields
-- **Flame speed datapoints** (`FlameSpeedDatapoint`) placeholder for laminar flame speed datasets
-- **Species profile datapoints** (`SpeciesProfileDatapoint`) placeholder for species-vs-time datasets
-- **Species thermo** (`SpeciesThermo`) stored as a separate model (no JSON field)
+- **Datasets** (`ExperimentDataset`): one ChemKED YAML file, with its reference, `method`
+  and comments. The file authors and reference authors keep the order of the file
+  (`DatasetFileAuthor`, `DatasetReferenceAuthor`).
+- **Datapoints** (`ExperimentDatapoint`): individual measurements, with one extension per
+  experiment type:
+  - `IgnitionDelayDatapoint` (`ignition delay`), with the ignition-type target, type and
+    amount
+  - `LaminarBurningVelocityMeasurementDatapoint` (`laminar burning velocity measurement`)
+  - `SpeciationMeasurementDatapoint` (`speciation measurement`), with its independent
+    variables, concentration profiles and auxiliary profiles
 - **Common properties** (`CommonProperties`) shared across a dataset
-- **RCM data** (`RCMData`) for compression parameters
-- **Time histories** (`TimeHistory`) and **Volume histories** (`VolumeHistory`)
-- **Composition species** (`CompositionSpecies`) for normalized species queries
+- **Compositions** (`Composition`) and their species (`CompositionSpecies`), with the
+  species thermo (`SpeciesThermo`)
+- **RCM data** (`RCMData`), **time histories** (`TimeHistory`) and **volume histories**
+  (`VolumeHistory`)
+- **Apparatus** (`Apparatus`): one of the nine ChemKED apparatus kinds
 
 ## Notes
 
+- The choice lists (`ExperimentType`, `ApparatusKind`, `IgnitionTarget`, `IgnitionType`)
+  hold the values the PyKED schema allows. The sourcetype and evaluated-standard-deviation
+  method of a quantity are free text, as in ChemKED.
+- A species gives at most one identifier in ChemKED (InChI, SMILES or atomic-composition).
+  The app derives a SMILES and an atomic composition from an InChI for its own queries;
+  `CompositionSpecies.chemked_identifiers` records which identifier the file gave, and the
+  export writes that one only.
+- The export (`DatasetExportView`) writes ChemKED 0.5 and invents no value: a dataset
+  that lacks a required key fails PyKED validation instead of getting a default.
+- ReSpecTh XML is converted with PyKED. ReSpecTh files of other types (kdetermination,
+  tdetermination) have no ChemKED experiment type and are refused.
 - Numeric values are stored in SI unless noted in the source YAML.
 - Large time-series arrays are stored as JSON for efficiency.
-- Composition is available in both JSON form and normalized species rows.
 - Use `chemked_database/import_dispatcher.py` to attach the correct experiment-type extension model.
 - Quantities can also be stored with units via `ValueWithUnit` to mirror PyKED's value-unit schema.
 

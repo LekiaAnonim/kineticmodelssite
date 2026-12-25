@@ -105,13 +105,10 @@ class Command(BaseCommand):
             for pk, doi in Source.objects.exclude(doi="").values_list("id", "doi")
         }
         dataset_map = {}
-        for pk, ref_doi, file_doi in ExperimentDataset.objects.values_list(
-            "id", "reference_doi", "file_doi"
-        ):
-            for doi in (ref_doi, file_doi):
-                doi = (doi or "").strip().lower()
-                if doi:
-                    dataset_map.setdefault(doi, pk)
+        for pk, ref_doi in ExperimentDataset.objects.values_list("id", "reference_doi"):
+            doi = (ref_doi or "").strip().lower()
+            if doi:
+                dataset_map.setdefault(doi, pk)
 
         linked = unresolved = 0
         for m in SemanticMapping.objects.filter(

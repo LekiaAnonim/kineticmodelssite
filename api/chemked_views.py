@@ -105,8 +105,11 @@ class CommonPropertiesSerializer(FlexFieldsModelSerializer):
 # ---------------------------------------------------------------------------
 class ExperimentDatasetSerializer(FlexFieldsModelSerializer):
     apparatus = ApparatusSerializer(read_only=True)
-    file_authors = FileAuthorSerializer(many=True, read_only=True)
-    reference_authors = ReferenceAuthorSerializer(many=True, read_only=True)
+    # In the order of the ChemKED file
+    file_authors = FileAuthorSerializer(many=True, read_only=True, source="ordered_file_authors")
+    reference_authors = ReferenceAuthorSerializer(
+        many=True, read_only=True, source="ordered_reference_authors"
+    )
     common_properties = CommonPropertiesSerializer(read_only=True)
 
     class Meta:
@@ -199,21 +202,10 @@ class IgnitionDelayDatapointSerializer(FlexFieldsModelSerializer):
 
 class LaminarBurningVelocityDatapointSerializer(FlexFieldsModelSerializer):
     laminar_burning_velocity_quantity = ValueWithUnitSerializer(read_only=True)
-    stretch_quantity = ValueWithUnitSerializer(read_only=True)
     pressure_rise_quantity = ValueWithUnitSerializer(read_only=True)
 
     class Meta:
         model = models.LaminarBurningVelocityMeasurementDatapoint
-        fields = "__all__"
-
-    expandable_fields = _DATAPOINT_EXPAND
-
-
-class RateCoefficientDatapointSerializer(FlexFieldsModelSerializer):
-    rate_coefficient_quantity = ValueWithUnitSerializer(read_only=True)
-
-    class Meta:
-        model = models.RateCoefficientDatapoint
         fields = "__all__"
 
     expandable_fields = _DATAPOINT_EXPAND
@@ -284,7 +276,7 @@ class ExperimentDatasetViewSet(ReadOnlyViewSet):
     queryset = models.ExperimentDataset.objects.all()
     serializer_class = ExperimentDatasetSerializer
     filterset_class = filters.ExperimentDatasetFilter
-    search_fields = ["reference_doi", "reference_journal", "file_doi", "experiment_type"]
+    search_fields = ["reference_doi", "reference_journal", "method", "experiment_type"]
     ordering_fields = ["reference_year", "created_at", "id"]
 
 
@@ -300,7 +292,7 @@ class ExperimentDatapointViewSet(ReadOnlyViewSet):
 class ApparatusViewSet(ReadOnlyViewSet):
     queryset = models.Apparatus.objects.all()
     serializer_class = ApparatusSerializer
-    filterset_fields = ["kind", "mode", "institution", "facility"]
+    filterset_fields = ["kind", "institution", "facility"]
     search_fields = ["institution", "facility"]
     ordering_fields = ["id"]
 
@@ -326,7 +318,7 @@ class CompositionSpeciesViewSet(ReadOnlyViewSet):
     queryset = models.CompositionSpecies.objects.all()
     serializer_class = CompositionSpeciesSerializer
     filterset_class = filters.CompositionSpeciesFilter
-    search_fields = ["species_name", "chem_name", "cas", "inchi", "smiles"]
+    search_fields = ["species_name", "inchi", "smiles"]
     ordering_fields = ["amount", "id"]
 
 
@@ -344,15 +336,6 @@ class LaminarBurningVelocityViewSet(ReadOnlyViewSet):
     serializer_class = LaminarBurningVelocityDatapointSerializer
     filterset_class = filters.LaminarBurningVelocityFilter
     ordering_fields = ["laminar_burning_velocity", *_DATAPOINT_ORDERING, "id"]
-
-
-@extend_schema(tags=["experimental-data"])
-class RateCoefficientViewSet(ReadOnlyViewSet):
-    queryset = models.RateCoefficientDatapoint.objects.all()
-    serializer_class = RateCoefficientDatapointSerializer
-    filterset_class = filters.RateCoefficientFilter
-    search_fields = ["reaction", "method"]
-    ordering_fields = [*_DATAPOINT_ORDERING, "id"]
 
 
 @extend_schema(tags=["experimental-data"])

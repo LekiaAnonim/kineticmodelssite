@@ -1,33 +1,21 @@
 """Numeric value fields hold SI units; the linked ValueWithUnit keeps the file's value and unit."""
 
-import importlib
 import io
 import shutil
 import tempfile
 from pathlib import Path
-from unittest import mock
 
-from django.apps import apps
 from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
 
 from chemked_database.management.commands.sync_chemked import parse_value_unit
 from chemked_database.models import (
     CommonProperties,
-    ExperimentDatapoint,
     ExperimentDataset,
     IgnitionDelayDatapoint,
     ValueWithUnit,
 )
 from chemked_database.units import UnitConversionError, quantity_to_si, to_si
-
-migration = importlib.import_module("chemked_database.migrations.0031_store_numeric_values_in_si")
-
-# The fields of models that still exist; 0033 removed the four old speciation models
-CURRENT_QUANTITY_FIELDS = [
-    entry for entry in migration.QUANTITY_FIELDS
-    if entry[0] in {model.__name__ for model in apps.get_app_config("chemked_database").get_models()}
-]
 
 ATM = 101325.0
 TORR = ATM / 760.0
@@ -179,70 +167,3 @@ class SyncChemkedSITests(TestCase):
         delays = IgnitionDelayDatapoint.objects.filter(datapoint__dataset=self.dataset)
         self.assertEqual(delays.filter(ignition_delay__lte=1e-3).count(), 1)
         self.assertEqual(delays.filter(ignition_delay__gte=1.0).count(), 0)
-
-
-class ConvertExistingRowsTests(TestCase):
-    """The 0031 data migration, run on rows as the old sync_chemked stored them."""
-
-    def setUp(self):
-        self.dataset = ExperimentDataset.objects.create(
-            chemked_file_path="test/old_import.yaml", experiment_type="ignition delay"
-        )
-
-    def _datapoint(self, temperature, t_units, pressure, p_units, **extra):
-        return ExperimentDatapoint.objects.create(
-            dataset=self.dataset,
-            temperature=temperature,
-            pressure=pressure,
-            temperature_quantity=ValueWithUnit.objects.create(value=temperature, units=t_units),
-            pressure_quantity=ValueWithUnit.objects.create(value=pressure, units=p_units),
-            **extra,
-        )
-
-    @mock.patch.object(migration, "QUANTITY_FIELDS", CURRENT_QUANTITY_FIELDS)
-    def test_converts_raw_numbers_and_keeps_converted_ones(self):
-        raw = self._datapoint(660.0, ". K", 15.6, "atm", residence_time=3000.0, residence_time_units="ms")
-        delay = IgnitionDelayDatapoint.objects.create(
-            datapoint=raw,
-            ignition_delay=13797.0,
-            ignition_delay_quantity=ValueWithUnit.objects.create(value=13797.0, units="us"),
-        )
-        converted = ExperimentDatapoint.objects.create(
-            dataset=self.dataset,
-            temperature=1000.0,
-            pressure=ATM,
-            pressure_quantity=ValueWithUnit.objects.create(value=1.0, units="standard_atmosphere"),
-        )
-        no_quantity = ExperimentDatapoint.objects.create(dataset=self.dataset, temperature=900.0, pressure=5e5)
-        bad_unit = self._datapoint(800.0, "K", 2.0, "furlong")
-        common = CommonProperties.objects.create(
-            dataset=self.dataset,
-            reactor_volume=30.0,
-            reactor_volume_units="cm3",
-            reactor_volume_quantity=ValueWithUnit.objects.create(value=30.0, units="cm3"),
-        )
-
-        migration.convert_to_si(apps, None)
-
-        for obj in (raw, delay, converted, no_quantity, bad_unit, common):
-            obj.refresh_from_db()
-        self.assertEqual(raw.temperature, 660.0)
-        self.assertAlmostEqual(raw.pressure, 15.6 * ATM)
-        self.assertEqual((raw.residence_time, raw.residence_time_units), (3.0, "s"))
-        self.assertAlmostEqual(delay.ignition_delay, 0.013797)
-        self.assertEqual(delay.ignition_delay_quantity.value, 13797.0)
-        self.assertAlmostEqual(converted.pressure, ATM)
-        self.assertEqual(no_quantity.pressure, 5e5)
-        self.assertEqual(bad_unit.pressure, 2.0)
-        self.assertAlmostEqual(common.reactor_volume, 3e-5)
-        self.assertEqual(common.reactor_volume_units, "m3")
-
-        # A second run changes nothing.
-        before = list(ExperimentDatapoint.objects.order_by("pk").values_list(
-            "temperature", "pressure", "residence_time", "residence_time_units"))
-        migration.convert_to_si(apps, None)
-        after = list(ExperimentDatapoint.objects.order_by("pk").values_list(
-            "temperature", "pressure", "residence_time", "residence_time_units"))
-        self.assertEqual(before, after)
-        delay.refresh_from_db()
-        self.assertAlmostEqual(delay.ignition_delay, 0.013797)

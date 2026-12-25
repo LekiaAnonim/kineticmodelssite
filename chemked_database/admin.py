@@ -7,7 +7,6 @@ from .models import (
 	Composition,
 	CompositionSpecies,
 	ConcentrationProfile,
-	EvaluatedStandardDeviation,
 	ExperimentDataset,
 	ExperimentDatapoint,
 	FileAuthor,
@@ -44,7 +43,7 @@ class ExperimentDatapointAdmin(admin.ModelAdmin):
 
 @admin.register(CommonProperties)
 class CommonPropertiesAdmin(admin.ModelAdmin):
-	list_display = ("dataset", "ignition_target", "ignition_type")
+	list_display = ("dataset", "ignition_target", "ignition_type", "ignition_amount")
 
 
 @admin.register(Composition)
@@ -66,12 +65,12 @@ class SpeciesThermoAdmin(admin.ModelAdmin):
 
 @admin.register(IgnitionDelayDatapoint)
 class IgnitionDelayDatapointAdmin(admin.ModelAdmin):
-	list_display = ("datapoint", "ignition_delay", "ignition_target", "ignition_type")
+	list_display = ("datapoint", "ignition_delay", "ignition_target", "ignition_type", "ignition_amount")
 
 
 @admin.register(LaminarBurningVelocityMeasurementDatapoint)
 class LaminarBurningVelocityMeasurementDatapointAdmin(admin.ModelAdmin):
-	list_display = ("datapoint", "laminar_burning_velocity", "stretch")
+	list_display = ("datapoint", "laminar_burning_velocity", "pressure_rise")
 
 
 class IndependentVariableInline(admin.TabularInline):
@@ -105,11 +104,6 @@ class ConcentrationProfileAdmin(admin.ModelAdmin):
 	list_display = ("measurement", "species", "quantity_units")
 	search_fields = ("species__species_name", "species__inchi")
 	raw_id_fields = ("measurement", "species")
-
-
-@admin.register(EvaluatedStandardDeviation)
-class EvaluatedStandardDeviationAdmin(admin.ModelAdmin):
-	list_display = ("dataset", "reference", "kind", "method", "value", "units")
 
 
 @admin.register(RCMData)

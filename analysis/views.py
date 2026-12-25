@@ -154,8 +154,6 @@ class SimulationCreateView(FormView):
 
         query = (
             Q(species_name__icontains=keyword)
-            | Q(chem_name__icontains=keyword)
-            | Q(cas__icontains=keyword)
             | Q(inchi__icontains=keyword)
             | Q(smiles__icontains=keyword)
         )
@@ -1426,8 +1424,6 @@ class DatasetsByFuelView(View):
             species_query = Q()
             if keyword:
                 species_query |= Q(species_name__icontains=keyword)
-                species_query |= Q(chem_name__icontains=keyword)
-                species_query |= Q(cas__icontains=keyword)
                 species_query |= Q(inchi__icontains=keyword)
                 species_query |= Q(smiles__icontains=keyword)
             if smiles:

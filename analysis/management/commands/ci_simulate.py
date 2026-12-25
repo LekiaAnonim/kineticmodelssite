@@ -638,7 +638,11 @@ def _create_temp_dataset(chemked_path):
 
     dataset, _ = ExperimentDataset.objects.get_or_create(
         chemked_file_path=abs_path,
-        defaults={"experiment_type": exp_type},
+        # ChemKED requires the reference year; a file without one fails PyKED validation first
+        defaults={
+            "experiment_type": exp_type,
+            "reference_year": (data.get("reference") or {}).get("year"),
+        },
     )
     return dataset
 

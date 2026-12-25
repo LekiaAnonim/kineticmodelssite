@@ -522,6 +522,11 @@
                                 {{ ignition_info_form.ignition_type }}
                                 <div class="help-text">Detection method</div>
                             </div>
+                            <div class="col-md-6">
+                                <label class="form-label">Amount</label>
+                                {{ ignition_info_form.ignition_amount }}
+                                <div class="help-text">Optional, e.g. the fraction for a relative concentration</div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -535,17 +540,17 @@
                                 {{ experiment_form.apparatus_kind }}
                             </div>
                             <div class="col-12">
-                                <label class="form-label">Mode</label>
-                                {{ experiment_form.apparatus_mode }}
-                                <div class="help-text">Operating mode (e.g., reflected shock, laminar)</div>
-                            </div>
-                            <div class="col-12">
                                 <label class="form-label">Institution</label>
                                 {{ experiment_form.apparatus_institution }}
                             </div>
                             <div class="col-12">
                                 <label class="form-label">Facility</label>
                                 {{ experiment_form.apparatus_facility }}
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label">Method</label>
+                                {{ experiment_form.method }}
+                                <div class="help-text">How the quantity was measured (ChemKED "method")</div>
                             </div>
                         </div>
                     </div>
@@ -670,7 +675,6 @@
             {{ datapoint_formset.management_form }}
             {{ ignition_delay_formset.management_form }}
             {{ lbv_formset.management_form }}
-            {{ rate_coefficient_formset.management_form }}
             
             <div id="datapoints-container">
                 {% for dp_form in datapoint_formset %}
@@ -788,50 +792,6 @@
                         {% endif %}
                         {% endwith %}
                         
-                        <!-- Rate Coefficient Section -->
-                        {% with rc_form=rate_coefficient_formset|get_form:forloop.counter0 %}
-                        {% if rc_form %}
-                        <div class="parameter-group experiment-type-section" data-experiment-types="rate coefficient">
-                            <h3 class="ck-wizard__group-title"><i class="bi bi-graph-up" aria-hidden="true"></i>Rate Coefficient</h3>
-                            <div class="row g-2 align-items-end mb-2">
-                                <div class="col-md-3">
-                                    <label class="form-label small">Measurement Type</label>
-                                    {{ rc_form.measurement_type }}
-                                </div>
-                                <div class="col-md-3">
-                                    <label class="form-label small">Value with units</label>
-                                    {{ rc_form.rate_coefficient }}
-                                </div>
-                                <div class="col-md-3">
-                                    <label class="form-label small">± Uncertainty</label>
-                                    {{ rc_form.rate_coefficient_uncertainty }}
-                                </div>
-                                <div class="col-md-3">
-                                    <label class="form-label small">Uncert. Type</label>
-                                    {{ rc_form.rate_coefficient_uncertainty_type }}
-                                </div>
-                            </div>
-                            <div class="row g-2 align-items-end">
-                                <div class="col-md-4">
-                                    <label class="form-label small">Reaction</label>
-                                    {{ rc_form.reaction }}
-                                </div>
-                                <div class="col-md-2">
-                                    <label class="form-label small">Order</label>
-                                    {{ rc_form.reaction_order }}
-                                </div>
-                                <div class="col-md-3">
-                                    <label class="form-label small">Bulk Gas</label>
-                                    {{ rc_form.bulk_gas }}
-                                </div>
-                                <div class="col-md-3">
-                                    <label class="form-label small">Method</label>
-                                    {{ rc_form.method }}
-                                </div>
-                            </div>
-                        </div>
-                        {% endif %}
-                        {% endwith %}
                         
                     </div>
                 </div>
@@ -893,7 +853,7 @@
 // Experiment type show/hide logic
 // =========================================================================
 const EXPERIMENT_TYPE_PREFIXES = [
-    'ignition_delays', 'lbv', 'rate_coefficients'
+    'ignition_delays', 'lbv'
 ];
 
 function updateExperimentTypeSections() {

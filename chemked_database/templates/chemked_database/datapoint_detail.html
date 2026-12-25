@@ -79,6 +79,7 @@
                         <dl class="ck-point__attrs">
                             <div><dt>Ignition target</dt><dd>{{ ignition_delay.get_ignition_target|default:"—" }}</dd></div>
                             <div><dt>Ignition type</dt><dd>{{ ignition_delay.get_ignition_type|default:"—" }}</dd></div>
+                            {% with amount=ignition_delay.get_ignition_amount %}{% if amount is not None %}<div><dt>Ignition amount</dt><dd class="is-mono">{{ amount }}</dd></div>{% endif %}{% endwith %}
                             {% if ignition_delay.first_stage_ignition_delay %}<div><dt>First stage delay</dt><dd class="is-mono">{{ ignition_delay.first_stage_ignition_delay }} s</dd></div>{% endif %}
                             {% if ignition_delay.pressure_rise %}<div><dt>Pressure rise</dt><dd class="is-mono">{{ ignition_delay.pressure_rise }} 1/s</dd></div>{% endif %}
                         </dl>
@@ -98,9 +99,8 @@
                         {% else %}
                         <p class="ck-point__headline"><span>—</span></p>
                         {% endif %}
-                        {% if laminar_burning_velocity_measurement.stretch is not None or laminar_burning_velocity_measurement.pressure_rise is not None %}
+                        {% if laminar_burning_velocity_measurement.pressure_rise is not None %}
                         <dl class="ck-point__attrs">
-                            {% if laminar_burning_velocity_measurement.stretch is not None %}<div><dt>Stretch rate</dt><dd class="is-mono">{{ laminar_burning_velocity_measurement.stretch }} 1/s</dd></div>{% endif %}
                             {% if laminar_burning_velocity_measurement.pressure_rise is not None %}<div><dt>Pressure rise</dt><dd class="is-mono">{{ laminar_burning_velocity_measurement.pressure_rise }} 1/s</dd></div>{% endif %}
                         </dl>
                         {% endif %}

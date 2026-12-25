@@ -1,8 +1,7 @@
 """Links from ChemKED mixture components to species records (chemked_database.species_links).
 
 The records keep RMG's augmented InChI and ChemKED gives standard InChIs, so a standard InChI
-can match records of several spins; the component is the ground state. Kept apart from
-tests.py, which needs pyked.batch_convert.
+can match records of several spins; the component is the ground state.
 """
 
 from io import StringIO

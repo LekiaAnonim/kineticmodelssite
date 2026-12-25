@@ -286,8 +286,6 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "MappingMethodEnum": "analysis.models.MappingMethod",
         "UncertaintyTypeEnum": "chemked_database.models.UncertaintyType",
-        "PropertySourceTypeEnum": "chemked_database.models.PropertySourceType",
-        "EvaluatedStandardDeviationMethodEnum": "chemked_database.models.EvaluatedStandardDeviationMethod",
     },
     "TAGS": [
         {"name": "species", "description": "Canonical species, isomers, formulae, and structures."},

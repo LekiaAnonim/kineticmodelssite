@@ -3,14 +3,14 @@
 These power range/equality/relational query parameters on the data endpoints.
 Relationships are traversable with Django's ``__`` syntax (e.g. filter
 ignition-delay datapoints by ``datapoint__dataset`` or by the species present via
-``datapoint__composition__species__cas``). drf-spectacular introspects them, so
+``datapoint__composition__species__inchi``). drf-spectacular introspects them, so
 every parameter is documented automatically in the schema.
 
 Conventions shared by the endpoints:
 
 * A record is listed once, however many related rows match a filter.
 * ``<field>__in=1,2,3`` selects the records whose field has one of the values.
-* ``species``, ``inchi`` and ``cas`` select by the mixture of a datapoint: its own
+* ``species`` and ``inchi`` select by the mixture of a datapoint: its own
   composition, or the common-properties composition of its dataset when it has none.
   Repeat the parameter to require every value in the same mixture.
 * ``has_<relation>=true|false`` selects the records with or without related rows.
@@ -127,10 +127,6 @@ def _inchi_component(inchi):
     return Q(inchi__in=_inchi_forms(inchi))
 
 
-def _cas_component(cas):
-    return Q(cas=cas.strip())
-
-
 def _compositions_with_all(components):
     """Compositions that have a component matching each Q in ``components``."""
     compositions = cm.Composition.objects.all()
@@ -142,7 +138,7 @@ def _compositions_with_all(components):
 
 
 class MixtureFilterSet(FilterSet):
-    """``species``, ``inchi`` and ``cas`` on the mixture of a datapoint. ``datapoint_path`` is the
+    """``species`` and ``inchi`` on the mixture of a datapoint. ``datapoint_path`` is the
     path from the filtered model to its ExperimentDatapoint."""
 
     datapoint_path = ""
@@ -161,11 +157,6 @@ class MixtureFilterSet(FilterSet):
                   "/u and /lp layers; repeat the parameter to require every component given in "
                   "the same mixture.",
     )
-    cas = TextValuesFilter(
-        method="filter_cas",
-        help_text="CAS number of a mixture component; repeat the parameter to require every "
-                  "component given in the same mixture.",
-    )
 
     # The type hints give drf-spectacular the type of one value of each parameter.
     def filter_species(self, queryset, name, value: int):
@@ -173,9 +164,6 @@ class MixtureFilterSet(FilterSet):
 
     def filter_inchi(self, queryset, name, value: str):
         return self._filter_mixture(queryset, [_inchi_component(v) for v in value])
-
-    def filter_cas(self, queryset, name, value: str):
-        return self._filter_mixture(queryset, [_cas_component(v) for v in value])
 
     def _filter_mixture(self, queryset, components):
         if not components:
@@ -196,7 +184,6 @@ _DATAPOINT_FIELDS = {
     "datapoint__temperature": ["gte", "lte"],
     "datapoint__pressure": ["gte", "lte"],
     "datapoint__equivalence_ratio": ["gte", "lte"],
-    "datapoint__composition__species__cas": ["exact"],
     "datapoint__composition__species__inchi": ["exact"],
     "datapoint__composition__species__species_name": ["icontains"],
 }
@@ -226,13 +213,10 @@ class ExperimentDatapointFilter(MixtureFilterSet):
             "temperature": ["exact", "gte", "lte", "isnull"],
             "pressure": ["exact", "gte", "lte"],
             "equivalence_ratio": ["exact", "gte", "lte", "isnull"],
-            "residence_time": ["exact", "gte", "lte"],
-            "position": ["exact", "gte", "lte"],
             "dataset": ["exact", "in"],
             "dataset__experiment_type": ["exact", "in"],
             "dataset__apparatus__kind": ["exact", "in"],
             # Datapoints whose own composition contains a given species.
-            "composition__species__cas": ["exact"],
             "composition__species__species_name": ["icontains"],
             "composition__species__inchi": ["exact"],
         }
@@ -240,7 +224,7 @@ class ExperimentDatapointFilter(MixtureFilterSet):
 
 # The dataset filters that one datapoint must meet together.
 _ONE_DATAPOINT = (
-    "species", "inchi", "cas",
+    "species", "inchi",
     "temperature__gte", "temperature__lte", "pressure__gte", "pressure__lte",
     "equivalence_ratio__gte", "equivalence_ratio__lte",
 )
@@ -259,11 +243,6 @@ class ExperimentDatasetFilter(FilterSet):
         method="filter_text_on_one_datapoint",
         help_text="Datasets with a datapoint whose mixture contains a component with this InChI; "
                   "repeat the parameter to require every component given.",
-    )
-    cas = TextValuesFilter(
-        method="filter_text_on_one_datapoint",
-        help_text="Datasets with a datapoint whose mixture contains a component with this CAS "
-                  "number; repeat the parameter to require every component given.",
     )
     temperature__gte = df.NumberFilter(
         method="filter_on_one_datapoint",
@@ -319,13 +298,11 @@ class ExperimentDatasetFilter(FilterSet):
             "reference_doi": ["exact", "icontains"],
             "reference_journal": ["icontains"],
             "reference_year": ["exact", "gte", "lte"],
-            "file_doi": ["exact"],
+            "method": ["exact", "icontains"],
             "is_valid": ["exact"],
             "apparatus": ["exact"],
             "apparatus__kind": ["exact", "in"],
-            "apparatus__mode": ["exact"],
-            # Datasets that contain a given species (by identity).
-            "datapoints__composition__species__cas": ["exact"],
+            # Datasets that contain a given species (by name).
             "datapoints__composition__species__species_name": ["icontains"],
         }
 
@@ -423,17 +400,6 @@ class LaminarBurningVelocityFilter(MeasurementFilterSet):
         model = cm.LaminarBurningVelocityMeasurementDatapoint
         fields = {
             "laminar_burning_velocity": ["exact", "gte", "lte"],
-            "stretch": ["gte", "lte"],
-            **_DATAPOINT_FIELDS,
-        }
-
-
-class RateCoefficientFilter(MeasurementFilterSet):
-    class Meta:
-        model = cm.RateCoefficientDatapoint
-        fields = {
-            "measurement_type": ["exact"],
-            "reaction_order": ["exact"],
             **_DATAPOINT_FIELDS,
         }
 
@@ -534,7 +500,6 @@ class CompositionSpeciesFilter(FilterSet):
         model = cm.CompositionSpecies
         fields = {
             "species_name": ["exact", "icontains"],
-            "cas": ["exact"],
             "inchi": ["exact"],
             "smiles": ["exact"],
             "amount": ["gte", "lte"],
