@@ -1,8 +1,6 @@
 """
-Tests for the ingest-after-merge path (sync_chemked --files) and the shared
-ChemKED import used by the REST contribution API.
-
-Kept apart from tests.py, which needs pyked.batch_convert.
+Tests for the ingest-after-merge path (sync_chemked --files), the one way a ChemKED file
+reaches the database.
 """
 
 import os
@@ -17,8 +15,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase, TestCase
 
-from .import_dispatcher import import_chemked_to_db
-from .management.commands.sync_chemked import experiment_type_of, time_first
+from .management.commands.sync_chemked import experiment_type_of, store_chemked_data, time_first
 from .models import (
     CompositionSpecies,
     ConcentrationProfile,
@@ -27,7 +24,7 @@ from .models import (
     SpeciationMeasurementDatapoint,
 )
 from .speciation import profile_uncertainty_block
-from .views import DatasetUploadView, respecth_to_chemked_dict
+from .views import respecth_to_chemked_dict
 
 TESTDATA = Path(__file__).resolve().parent / "testdata"
 FIXTURE_NAME = "Test_2020_ST_7.yaml"
@@ -192,7 +189,7 @@ class SyncChemkedExperimentTypeTests(TestCase):
         rel = "x/unknown.yaml"
         self._write(rel, UNKNOWN_TYPE_FILE)
         stale = ExperimentDataset.objects.create(
-            chemked_file_path=rel, experiment_type=ExperimentType.IGNITION_DELAY
+            chemked_file_path=rel, experiment_type=ExperimentType.IGNITION_DELAY, reference_year=2020
         )
 
         with self.assertRaises(CommandError):
@@ -324,11 +321,11 @@ class SyncChemkedSpeciationTests(TestCase):
 
 
 class SpeciationUploadTests(TestCase):
-    """The web upload, the REST import and ReSpecTh XML store speciation as sync_chemked does."""
+    """A speciation file, and ReSpecTh XML converted by PyKED, are stored with their profiles."""
 
-    def test_rest_import_keeps_profiles(self):
-        dataset = import_chemked_to_db(
-            SPECIATION_FILE.encode(), "Cong_2009_jsr.yaml", file_author="Test Author"
+    def test_import_keeps_profiles(self):
+        dataset = store_chemked_data(
+            yaml.safe_load(SPECIATION_FILE), "Cong_2009_jsr.yaml", lambda message: None
         )
 
         self.assertEqual(dataset.experiment_type, ExperimentType.SPECIATION_MEASUREMENT)
@@ -347,9 +344,11 @@ class SpeciationUploadTests(TestCase):
         self.assertEqual(point["concentration-profiles"][0]["species-name"], "NO")
         self.assertEqual(point["auxiliary-profiles"][0]["type"], "temperature")
 
-    def test_respecth_xml_upload_stores_speciation(self):
-        dataset = DatasetUploadView()._import_respecth_xml_batch(
-            str(TESTDATA / "x60200029_short.xml"), "x60200029_short.xml", "", ""
+    def test_respecth_xml_conversion_stores_speciation(self):
+        dataset = store_chemked_data(
+            respecth_to_chemked_dict(str(TESTDATA / "x60200029_short.xml")),
+            "x60200029_short.yaml",
+            lambda message: None,
         )
 
         measurement = SpeciationMeasurementDatapoint.objects.get(datapoint__dataset=dataset)
@@ -395,27 +394,3 @@ class ChemkedDatabasePathSettingTests(TestCase):
             os.path.join(os.path.dirname(settings.BASE_DIR), "ChemKED-database"),
         )
         self.assertEqual(settings.CHEMKED_DATABASE_PATH, expected)
-
-
-class ImportChemkedToDbTests(TestCase):
-    """The API's import_to_db option uses the web upload's importer."""
-
-    def test_imports_yaml_bytes(self):
-        dataset = import_chemked_to_db(
-            (TESTDATA / FIXTURE_NAME).read_bytes(), FIXTURE_NAME, file_author="Test Author"
-        )
-
-        self.assertEqual(dataset.datapoints.count(), 2)
-        self.assertEqual(dataset.reference_year, 2020)
-        self.assertEqual(dataset.experiment_type, "ignition delay")
-
-    def test_custom_dataset_name(self):
-        dataset = import_chemked_to_db(
-            (TESTDATA / FIXTURE_NAME).read_text(), FIXTURE_NAME, dataset_name="api-test"
-        )
-
-        self.assertEqual(dataset.chemked_file_path, "api-test")
-
-    def test_rejects_non_mapping(self):
-        with self.assertRaises(ValueError):
-            import_chemked_to_db(b"- just\n- a list\n", "bad.yaml")

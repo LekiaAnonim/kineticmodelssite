@@ -10,11 +10,11 @@ from django.forms import formset_factory, inlineformset_factory
 from django.core.validators import MinValueValidator
 
 from .models import (
+    CHEMKED_VERSION,
     ExperimentDataset,
     ExperimentDatapoint,
     IgnitionDelayDatapoint,
     LaminarBurningVelocityMeasurementDatapoint,
-    RateCoefficientDatapoint,
     CommonProperties,
     Composition,
     CompositionSpecies,
@@ -22,13 +22,11 @@ from .models import (
     FileAuthor,
     ReferenceAuthor,
     ApparatusKind,
-    ApparatusMode,
     ExperimentType,
     CompositionKind,
     IgnitionTarget,
     IgnitionType,
     UncertaintyType,
-    MeasurementType,
 )
 
 
@@ -70,7 +68,7 @@ class FileMetadataForm(forms.Form):
     )
     chemked_version = forms.CharField(
         max_length=20,
-        initial='0.4.1',
+        initial=CHEMKED_VERSION,
         widget=forms.TextInput(attrs={
             'class': 'form-control',
             'placeholder': 'ChemKED version'
@@ -122,8 +120,9 @@ class ReferenceForm(forms.Form):
             'placeholder': 'Journal name'
         })
     )
+    # ChemKED requires the year of the reference
     year = forms.IntegerField(
-        required=False,
+        min_value=1600,
         widget=forms.NumberInput(attrs={
             'class': 'form-control',
             'placeholder': 'Publication year'
@@ -131,6 +130,7 @@ class ReferenceForm(forms.Form):
     )
     volume = forms.IntegerField(
         required=False,
+        min_value=0,
         widget=forms.NumberInput(attrs={
             'class': 'form-control',
             'placeholder': 'Volume number'
@@ -174,11 +174,6 @@ class ExperimentForm(forms.Form):
         choices=ApparatusKind.choices,
         widget=forms.Select(attrs={'class': 'form-select'})
     )
-    apparatus_mode = forms.ChoiceField(
-        choices=[('', '-- Select --')] + list(ApparatusMode.choices),
-        required=False,
-        widget=forms.Select(attrs={'class': 'form-select'})
-    )
     apparatus_institution = forms.CharField(
         max_length=255,
         required=False,
@@ -193,6 +188,15 @@ class ExperimentForm(forms.Form):
         widget=forms.TextInput(attrs={
             'class': 'form-control',
             'placeholder': 'Facility name (e.g., low pressure shock tube)'
+        })
+    )
+    # The ChemKED "method" of the experiment
+    method = forms.CharField(
+        max_length=255,
+        required=False,
+        widget=forms.TextInput(attrs={
+            'class': 'form-control',
+            'placeholder': 'Method (e.g., laser absorption)'
         })
     )
 
@@ -212,6 +216,15 @@ class IgnitionInfoForm(forms.Form):
         choices=[('', '-- Select --')] + list(IgnitionType.choices),
         required=False,
         widget=forms.Select(attrs={'class': 'form-select'})
+    )
+    # The ChemKED ignition-type "amount", e.g. the fraction of a relative concentration
+    ignition_amount = forms.FloatField(
+        required=False,
+        widget=forms.NumberInput(attrs={
+            'class': 'form-control',
+            'placeholder': 'Amount (optional)',
+            'step': 'any'
+        })
     )
 
 
@@ -441,68 +454,6 @@ class LaminarBurningVelocityForm(forms.Form):
 
 
 LaminarBurningVelocityFormSet = formset_factory(LaminarBurningVelocityForm, extra=1, min_num=1, validate_min=True)
-
-
-class RateCoefficientForm(forms.Form):
-    """Form for rate coefficient specific data."""
-    measurement_type = forms.ChoiceField(
-        choices=MeasurementType.choices,
-        initial=MeasurementType.RATE_COEFFICIENT,
-        widget=forms.Select(attrs={'class': 'form-select'})
-    )
-    rate_coefficient = forms.CharField(
-        widget=forms.TextInput(attrs={
-            'class': 'form-control',
-            'placeholder': 'Rate coefficient with units (e.g., 1.2e10 cm3 mol-1 s-1)'
-        })
-    )
-    rate_coefficient_uncertainty = forms.FloatField(
-        required=False,
-        widget=forms.NumberInput(attrs={
-            'class': 'form-control',
-            'placeholder': 'Uncertainty value',
-            'step': 'any'
-        })
-    )
-    rate_coefficient_uncertainty_type = forms.ChoiceField(
-        choices=[('', '-- None --')] + list(UncertaintyType.choices),
-        required=False,
-        widget=forms.Select(attrs={'class': 'form-select'})
-    )
-    reaction = forms.CharField(
-        max_length=500,
-        required=False,
-        widget=forms.TextInput(attrs={
-            'class': 'form-control',
-            'placeholder': 'Reaction equation (e.g., NO2 + HO2 = HNO2 + O2)'
-        })
-    )
-    reaction_order = forms.IntegerField(
-        required=False,
-        widget=forms.NumberInput(attrs={
-            'class': 'form-control',
-            'placeholder': 'Overall reaction order'
-        })
-    )
-    bulk_gas = forms.CharField(
-        max_length=50,
-        required=False,
-        widget=forms.TextInput(attrs={
-            'class': 'form-control',
-            'placeholder': 'Bulk gas (e.g., N2, Ar)'
-        })
-    )
-    method = forms.CharField(
-        max_length=255,
-        required=False,
-        widget=forms.TextInput(attrs={
-            'class': 'form-control',
-            'placeholder': 'Method (e.g., ab initio CBS-QB3)'
-        })
-    )
-
-
-RateCoefficientFormSet = formset_factory(RateCoefficientForm, extra=1, min_num=1, validate_min=True)
 
 
 # =============================================================================

@@ -181,14 +181,12 @@ def build_fuel_species_index(
                 "inchi": inchi,
                 "smiles": smiles,
                 "formula": formula,
-                "common_name": cs.chem_name or cs.species_name,
+                "common_name": cs.species_name,
                 "name_variants": set(),
                 "dataset_ids": set(),
             }
         entry = fuel_map[inchi]
         entry["name_variants"].add(cs.species_name)
-        if cs.chem_name:
-            entry["name_variants"].add(cs.chem_name)
         if dataset_id:
             entry["dataset_ids"].add(dataset_id)
 

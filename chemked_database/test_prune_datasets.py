@@ -2,8 +2,7 @@
 
 The database holds the files of the repository's main branch and nothing else: no dataset the
 web pages stored without a file, no dataset of a moved file, and no second copy of a file's
-compositions and values after a re-ingest. Kept apart from tests.py, which needs
-pyked.batch_convert.
+compositions and values after a re-ingest.
 """
 
 import shutil

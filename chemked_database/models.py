@@ -2,7 +2,9 @@
 ChemKED Database Models
 
 Models for storing experimental combustion data in ChemKED format: ignition delay, laminar
-burning velocity and speciation measurements, as PyKED's schema defines them.
+burning velocity and speciation measurements, as PyKED's schema defines them. The models hold
+the keys of that schema and nothing else; each list of choices is the list of values the schema
+allows (test_chemked_schema.py compares them).
 
 Format: https://pr-omethe-us.github.io/PyKED/schema-docs.html
 Schema: https://github.com/pr-omethe-us/PyKED
@@ -13,40 +15,34 @@ from django.core.validators import MinValueValidator
 import re
 
 
+# The ChemKED version of the files the export writes
+CHEMKED_VERSION = '0.5.0'
+
+
 class ApparatusKind(models.TextChoices):
-    """Types of experimental apparatus"""
+    """apparatus: kind"""
     SHOCK_TUBE = 'shock tube', 'Shock Tube'
     RCM = 'rapid compression machine', 'Rapid Compression Machine'
-    STIRRED_REACTOR = 'stirred reactor', 'Stirred Reactor'
-    STIRRED_REACTOR_QUARTZ = 'stirred reactor (quartz)', 'Stirred Reactor (Quartz)'
-    STIRRED_REACTOR_FUSED_SILICA = 'stirred reactor (fused silica)', 'Stirred Reactor (Fused Silica)'
-    STIRRED_REACTION = 'stirred reaction', 'Stirred Reaction'
     JET_STIRRED_REACTOR = 'jet stirred reactor', 'Jet Stirred Reactor'
     FLOW_REACTOR = 'flow reactor', 'Flow Reactor'
-    FLOW_REACTOR_QUARTZ = 'flow reactor (quartz)', 'Flow Reactor (Quartz)'
-    FLOW_REACTOR_ALUMINA = 'flow reactor (alumina)', 'Flow Reactor (Alumina)'
-    FLOW_REACTOR_RECRYSTALLIZED_ALUMINA = 'flow reactor (recrystallized alumina)', 'Flow Reactor (Recrystallized Alumina)'
-    FLAME = 'flame', 'Flame'
-    OUTWARDLY_PROPAGATING_SPHERICAL_FLAME = 'outwardly propagating spherical flame', 'Outwardly Propagating Spherical Flame'
-    HEAT_FLUX_BURNER = 'heat flux burner', 'Heat Flux Burner'
     BURNER_STABILIZED_FLAME = 'burner stabilized flame', 'Burner Stabilized Flame'
     COUNTERFLOW_TWIN_FLAME = 'counterflow twin flame', 'Counterflow Twin Flame'
+    HEAT_FLUX_BURNER = 'heat flux burner', 'Heat Flux Burner'
     BUNSEN_BURNER = 'bunsen burner', 'Bunsen Burner'
+    OUTWARDLY_PROPAGATING_SPHERICAL_FLAME = 'outwardly propagating spherical flame', 'Outwardly Propagating Spherical Flame'
 
 
 class ExperimentType(models.TextChoices):
-    """Types of experiments"""
+    """experiment-type"""
     IGNITION_DELAY = 'ignition delay', 'Ignition Delay'
     LAMINAR_BURNING_VELOCITY = 'laminar burning velocity measurement', 'Laminar Burning Velocity Measurement'
     # Species profiles in jet stirred reactors, flow reactors, burner stabilized flames and shock
     # tubes; ReSpecTh's four speciation types convert to it with PyKED
     SPECIATION_MEASUREMENT = 'speciation measurement', 'Speciation Measurement'
-    RATE_COEFFICIENT = 'rate coefficient', 'Rate Coefficient'
-    THERMOCHEMICAL = 'thermochemical', 'Thermochemical'
 
 
 class IgnitionTarget(models.TextChoices):
-    """Target species/property for ignition detection"""
+    """ignition-type: target"""
     TEMPERATURE = 'temperature', 'Temperature'
     PRESSURE = 'pressure', 'Pressure'
     OH = 'OH', 'OH'
@@ -54,15 +50,21 @@ class IgnitionTarget(models.TextChoices):
     CH = 'CH', 'CH'
     CH_STAR = 'CH*', 'CH*'
     NH3 = 'NH3', 'NH3'
-    CHEX = 'CHEX', 'CHEX'
-    OHEX = 'OHEX', 'OHEX'
     CO2 = 'CO2', 'CO2'
     N2O = 'N2O', 'N2O'
     CH4 = 'CH4', 'CH4'
+    CO = 'CO', 'CO'
+    H2O = 'H2O', 'H2O'
+    C2 = 'C2', 'C2'
+    O = 'O', 'O'
+    CH3OH = 'CH3OH', 'CH3OH'
+    CH3 = 'CH3', 'CH3'
+    O2 = 'O2', 'O2'
+    SOOT = 'soot', 'Soot'
 
 
 class IgnitionType(models.TextChoices):
-    """Method of detecting ignition"""
+    """ignition-type: type"""
     DDT_MAX = 'd/dt max', 'd/dt max'
     MAX = 'max', 'max'
     HALF_MAX = '1/2 max', '1/2 max'
@@ -70,6 +72,8 @@ class IgnitionType(models.TextChoices):
     DDT_MAX_EXTRAPOLATED = 'd/dt max extrapolated', 'd/dt max extrapolated'
     DDT_MIN_EXTRAPOLATED = 'd/dt min extrapolated', 'd/dt min extrapolated'
     RELATIVE_CONCENTRATION = 'relative concentration', 'Relative Concentration'
+    DDT_SECOND_MAX = 'd/dt second max', 'd/dt second max'
+    CONCENTRATION = 'concentration', 'Concentration'
     RELATIVE_INCREASE = 'relative increase', 'Relative Increase'
 
 
@@ -101,39 +105,6 @@ class TimeHistoryType(models.TextChoices):
     ABSORPTION = 'absorption', 'Absorption'
 
 
-class ApparatusMode(models.TextChoices):
-    """Apparatus operating mode"""
-    REFLECTED_SHOCK = 'reflected shock', 'Reflected Shock'
-    INCIDENT_SHOCK = 'incident shock', 'Incident Shock'
-    LAMINAR = 'laminar', 'Laminar'
-    BURNER_STABILIZED = 'burner stabilized', 'Burner Stabilized'
-    CONSTANT_VOLUME_COMBUSTION_CHAMBER = 'constant volume combustion chamber', 'Constant Volume Combustion Chamber'
-    PREMIXED = 'premixed', 'Premixed'
-    UNSTRETCHED = 'unstretched', 'Unstretched'
-    EXTRAPOLATION_ZERO_STRETCH_LS = 'extrapolation method to zero stretch : LS', 'Extrapolation to Zero Stretch (LS)'
-    EXTRAPOLATION_ZERO_STRETCH_NQ = 'extrapolation method to zero stretch : NQ', 'Extrapolation to Zero Stretch (NQ)'
-    COUNTERFLOW = 'counterflow', 'Counterflow'
-    OPF = 'OPF', 'OPF'
-    HFM = 'HFM', 'HFM'
-    CTF = 'CTF', 'CTF'
-    SFF = 'SFF', 'SFF'
-
-
-class PropertySourceType(models.TextChoices):
-    """How a property value was obtained"""
-    REPORTED = 'reported', 'Reported'
-    ESTIMATED = 'estimated', 'Estimated'
-    CALCULATED = 'calculated', 'Calculated'
-    DIGITIZED = 'digitized', 'Digitized'
-
-
-class EvaluatedStandardDeviationMethod(models.TextChoices):
-    """Method used to evaluate standard deviation"""
-    GENERIC_UNCERTAINTY = 'generic uncertainty', 'Generic Uncertainty'
-    COMBINED_SCATTER_REPORTED = 'combined from scatter and reported uncertainty', 'Combined from Scatter and Reported Uncertainty'
-    STATISTICAL_SCATTER = 'statistical scatter', 'Statistical Scatter'
-
-
 class TimeShiftType(models.TextChoices):
     """Time shift reference method for concentration time profile measurement"""
     HALF_DECREASE = 'half decrease', 'Half Decrease'
@@ -142,7 +113,8 @@ class TimeShiftType(models.TextChoices):
 
 class ValueWithUnit(models.Model):
     """
-    Generic value-unit container aligned with PyKED value_unit_schema.
+    A ChemKED value-unit list: the value and its units, then the uncertainty metadata of
+    PyKED's value_unit_schema. The source types and the method are free text in ChemKED.
     """
     value = models.FloatField(null=True, blank=True)
     value_text = models.CharField(
@@ -167,15 +139,8 @@ class ValueWithUnit(models.Model):
     lower_uncertainty = models.FloatField(null=True, blank=True)
     uncertainty_sourcetype = models.CharField(
         max_length=100,
-        choices=PropertySourceType.choices,
         blank=True,
-        help_text="How the uncertainty was obtained (reported, estimated, calculated, digitized)"
-    )
-    sourcetype = models.CharField(
-        max_length=20,
-        choices=PropertySourceType.choices,
-        blank=True,
-        help_text="How this value was obtained (reported, estimated, calculated, digitized)"
+        help_text="How the uncertainty was obtained (e.g. reported, estimated)"
     )
 
     # Inline evaluated standard deviation (from PyKED value_unit_schema)
@@ -187,14 +152,13 @@ class ValueWithUnit(models.Model):
     )
     evaluated_standard_deviation_sourcetype = models.CharField(
         max_length=100,
-        choices=PropertySourceType.choices,
         blank=True,
-        help_text="How the evaluated standard deviation was obtained (reported, estimated, calculated, digitized)"
+        help_text="How the evaluated standard deviation was obtained (e.g. estimated)"
     )
     evaluated_standard_deviation_method = models.CharField(
         max_length=100,
-        choices=EvaluatedStandardDeviationMethod.choices,
-        blank=True
+        blank=True,
+        help_text="How the standard deviation was evaluated (e.g. statistical scatter)"
     )
 
     class Meta:
@@ -230,7 +194,7 @@ class ValueWithUnit(models.Model):
 class FileAuthor(models.Model):
     """
     Author of a ChemKED file (person who digitized/created the data file).
-    Distinct from paper/reference authors.
+    Distinct from paper/reference authors. ChemKED gives an author a name and optionally an ORCID.
     """
     name = models.CharField(max_length=255)
     orcid = models.CharField(
@@ -250,7 +214,7 @@ class FileAuthor(models.Model):
     class Meta:
         db_table = 'chemked_file_authors'
         constraints = [
-            models.UniqueConstraint(fields=['name'], name='unique_file_author_name'),
+            models.UniqueConstraint(fields=['name', 'orcid'], name='unique_file_author_name_orcid'),
         ]
     
     def __str__(self):
@@ -297,13 +261,6 @@ class Apparatus(models.Model):
         max_length=50,
         choices=ApparatusKind.choices,
         help_text="Type of apparatus"
-    )
-    mode = models.CharField(
-        max_length=100,
-        choices=ApparatusMode.choices,
-        blank=True,
-        db_column='operating_mode',
-        help_text="Operating mode (e.g., 'reflected shock', 'premixed')"
     )
     institution = models.CharField(max_length=255, blank=True)
     institution_ref = models.ForeignKey(
@@ -360,92 +317,52 @@ class ExperimentDataset(models.Model):
         help_text="Original file path in ChemKED-database"
     )
     file_version = models.IntegerField(default=0)
-    chemked_version = models.CharField(max_length=20, default='0.4.1')
-    
+    # The chemked-version the file gives
+    chemked_version = models.CharField(max_length=20, default=CHEMKED_VERSION)
+
     # Experiment metadata
     experiment_type = models.CharField(
         max_length=100,
         choices=ExperimentType.choices,
-        default=ExperimentType.IGNITION_DELAY
     )
     apparatus = models.ForeignKey(
-        Apparatus, 
-        on_delete=models.SET_NULL, 
+        Apparatus,
+        on_delete=models.SET_NULL,
         null=True,
         related_name='datasets'
     )
-    
-    # File authors (who created the ChemKED file)
+
+    # File authors (who created the ChemKED file), in the order of the file
     file_authors = models.ManyToManyField(
-        FileAuthor, 
+        FileAuthor,
+        through='DatasetFileAuthor',
         related_name='datasets',
         blank=True
     )
-    
+
     # Reference (link to existing Source model in database app)
     reference = models.ForeignKey(
-        'database.Source', 
-        on_delete=models.SET_NULL, 
-        null=True, 
+        'database.Source',
+        on_delete=models.SET_NULL,
+        null=True,
         blank=True,
         related_name='chemked_datasets'
     )
-    # Store reference details if Source not linked
+    # The ChemKED reference block
     reference_doi = models.CharField(max_length=255, blank=True, db_index=True)
     reference_journal = models.CharField(max_length=255, blank=True)
-    reference_year = models.IntegerField(null=True, blank=True)
-    reference_volume = models.IntegerField(null=True, blank=True)
+    reference_year = models.IntegerField(validators=[MinValueValidator(1600)])
+    reference_volume = models.IntegerField(null=True, blank=True, validators=[MinValueValidator(0)])
     reference_pages = models.CharField(max_length=100, blank=True)
     reference_detail = models.TextField(blank=True)
+    # The paper's authors, in the order of the file
     reference_authors = models.ManyToManyField(
         ReferenceAuthor,
+        through='DatasetReferenceAuthor',
         related_name='datasets',
         blank=True
     )
-    # Additional reference info from ReSpecTh
-    reference_title = models.TextField(
-        blank=True,
-        help_text="Full title of the reference paper"
-    )
-    reference_figure = models.CharField(
-        max_length=255,
-        blank=True,
-        help_text="Figure reference (e.g., 'Fig. 2')"
-    )
-    reference_table = models.CharField(
-        max_length=255,
-        blank=True,
-        help_text="Table reference (e.g., 'Table I')"
-    )
-    reference_location = models.CharField(
-        max_length=255,
-        blank=True,
-        help_text="Location in reference (e.g., 'Main article')"
-    )
-    
-    # ReSpecTh file metadata
-    file_doi = models.CharField(
-        max_length=255,
-        blank=True,
-        db_index=True,
-        help_text="File DOI (e.g., 10.24388/x00002001)"
-    )
-    respecth_version = models.CharField(
-        max_length=20,
-        blank=True,
-        help_text="ReSpecTh schema version (e.g., 2.3)"
-    )
-    first_publication_date = models.DateField(
-        null=True,
-        blank=True,
-        help_text="First publication date of the data file"
-    )
-    last_modification_date = models.DateField(
-        null=True,
-        blank=True,
-        help_text="Last modification date of the data file"
-    )
-    
+
     # Experimental method and comments
     method = models.TextField(
         blank=True,
@@ -484,7 +401,31 @@ class ExperimentDataset(models.Model):
     
     def __str__(self):
         return f"{self.chemked_file_path} ({self.datapoints.count()} points)"
-    
+
+    def ordered_file_authors(self):
+        """The file-authors in the order of the file."""
+        return self.file_authors.order_by('dataset_links__position', 'dataset_links__id')
+
+    def ordered_reference_authors(self):
+        """The reference authors in the order of the file."""
+        return self.reference_authors.order_by('dataset_links__position', 'dataset_links__id')
+
+    def set_file_authors(self, authors):
+        """Make *authors* (FileAuthor rows) the file-authors, in this order."""
+        DatasetFileAuthor.objects.filter(dataset=self).delete()
+        DatasetFileAuthor.objects.bulk_create(
+            DatasetFileAuthor(dataset=self, author=author, position=position)
+            for position, author in enumerate(authors)
+        )
+
+    def set_reference_authors(self, authors):
+        """Make *authors* (ReferenceAuthor rows) the reference authors, in this order."""
+        DatasetReferenceAuthor.objects.filter(dataset=self).delete()
+        DatasetReferenceAuthor.objects.bulk_create(
+            DatasetReferenceAuthor(dataset=self, author=author, position=position)
+            for position, author in enumerate(authors)
+        )
+
     @property
     def source_file_url(self):
         """The ChemKED file at the commit the dataset was read from, or ""."""
@@ -522,6 +463,40 @@ class ExperimentDataset(models.Model):
         # Exclude common oxidizers and diluents
         excluded = {'O2', 'N2', 'Ar', 'He', 'CO2', 'H2O'}
         return [s.species_name for s in species if s.species_name not in excluded]
+
+
+class DatasetFileAuthor(models.Model):
+    """A file author of a dataset and their place in the file's file-authors list."""
+    dataset = models.ForeignKey(
+        ExperimentDataset, on_delete=models.CASCADE, db_column='experimentdataset_id'
+    )
+    author = models.ForeignKey(
+        FileAuthor, on_delete=models.CASCADE, db_column='fileauthor_id', related_name='dataset_links'
+    )
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        # The table Django made for the plain many-to-many field
+        db_table = 'chemked_datasets_file_authors'
+        ordering = ['position', 'id']
+        unique_together = [('dataset', 'author')]
+
+
+class DatasetReferenceAuthor(models.Model):
+    """A paper author of a dataset and their place in the file's reference authors list."""
+    dataset = models.ForeignKey(
+        ExperimentDataset, on_delete=models.CASCADE, db_column='experimentdataset_id'
+    )
+    author = models.ForeignKey(
+        ReferenceAuthor, on_delete=models.CASCADE, db_column='referenceauthor_id', related_name='dataset_links'
+    )
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        # The table Django made for the plain many-to-many field
+        db_table = 'chemked_datasets_reference_authors'
+        ordering = ['position', 'id']
+        unique_together = [('dataset', 'author')]
 
 
 class ExperimentDatapoint(models.Model):
@@ -576,32 +551,6 @@ class ExperimentDatapoint(models.Model):
         null=True,
         blank=True,
         related_name='equivalence_ratio_datapoints'
-    )
-    
-    # Spatial position (for flame/flow reactor profiles)
-    position = models.FloatField(
-        null=True,
-        blank=True,
-        help_text="Spatial position (distance from burner, position along reactor) in meters"
-    )
-    position_units = models.CharField(
-        max_length=20,
-        blank=True,
-        default='m',
-        help_text="Original units for position (mm, cm, m)"
-    )
-    
-    # Residence time (for JSR/flow reactor time-series data)
-    residence_time = models.FloatField(
-        null=True,
-        blank=True,
-        help_text="Residence time in seconds (for time-series experiments)"
-    )
-    residence_time_units = models.CharField(
-        max_length=20,
-        blank=True,
-        default='s',
-        help_text="Units of residence_time: s (values are converted on import)"
     )
     
     composition = models.ForeignKey(
@@ -695,6 +644,11 @@ class IgnitionDelayDatapoint(models.Model):
         blank=True,
         help_text="Overrides dataset common ignition type if set"
     )
+    ignition_amount = models.FloatField(
+        null=True,
+        blank=True,
+        help_text="ignition-type amount: the threshold of a relative or absolute ignition criterion"
+    )
 
     # Pressure rise (for shock tube experiments)
     pressure_rise = models.FloatField(
@@ -737,6 +691,13 @@ class IgnitionDelayDatapoint(models.Model):
             return self.datapoint.dataset.common_properties.ignition_type
         return None
 
+    def get_ignition_amount(self):
+        if self.ignition_amount is not None:
+            return self.ignition_amount
+        if hasattr(self.datapoint.dataset, 'common_properties') and self.datapoint.dataset.common_properties:
+            return self.datapoint.dataset.common_properties.ignition_amount
+        return None
+
 
 class LaminarBurningVelocityMeasurementDatapoint(models.Model):
     """
@@ -761,19 +722,6 @@ class LaminarBurningVelocityMeasurementDatapoint(models.Model):
         null=True,
         blank=True,
         related_name='laminar_burning_velocities'
-    )
-
-    stretch = models.FloatField(
-        null=True,
-        blank=True,
-        help_text="Flame stretch rate in 1/s"
-    )
-    stretch_quantity = models.ForeignKey(
-        ValueWithUnit,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name='flame_stretch_rates'
     )
 
     # Pressure rise (optional, from schema)
@@ -801,87 +749,6 @@ class LaminarBurningVelocityMeasurementDatapoint(models.Model):
         return f"Laminar burning velocity {self.laminar_burning_velocity:.3f} m/s"
 
 
-class MeasurementType(models.TextChoices):
-    """Type of measured quantity from kdetermination files"""
-    RATE_COEFFICIENT = 'rate coefficient', 'Rate Coefficient'
-    BRANCHING_RATIO = 'branching ratio', 'Branching Ratio'
-
-
-class RateCoefficientDatapoint(models.Model):
-    """
-    Measured quantity data for kdetermination files.
-    Stores rate coefficient or branching ratio values at different temperatures.
-    """
-    datapoint = models.OneToOneField(
-        ExperimentDatapoint,
-        on_delete=models.CASCADE,
-        related_name='rate_coefficient'
-    )
-
-    # What was measured
-    measurement_type = models.CharField(
-        max_length=30,
-        choices=MeasurementType.choices,
-        default=MeasurementType.RATE_COEFFICIENT,
-        help_text="Type of measured quantity (rate coefficient, branching ratio)"
-    )
-    
-    # Measured value
-    rate_coefficient = models.FloatField(
-        null=True,
-        blank=True,
-        help_text="Rate coefficient value"
-    )
-    rate_coefficient_units = models.CharField(
-        max_length=50,
-        blank=True,
-        default='cm3 mol-1 s-1',
-        help_text="Units for rate coefficient (e.g., cm3 mol-1 s-1)"
-    )
-    rate_coefficient_quantity = models.ForeignKey(
-        ValueWithUnit,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name='rate_coefficient_datapoints',
-        help_text="Rich value container with uncertainty and evaluated standard deviation"
-    )
-    
-    # Reaction information
-    reaction = models.CharField(
-        max_length=500,
-        blank=True,
-        help_text="Reaction equation (e.g., NO2 + HO2 = HNO2 + O2)"
-    )
-    reaction_order = models.IntegerField(
-        null=True,
-        blank=True,
-        help_text="Overall reaction order"
-    )
-    bulk_gas = models.CharField(
-        max_length=50,
-        blank=True,
-        help_text="Bulk gas (e.g., N2, Ar)"
-    )
-    
-    # Method used
-    method = models.CharField(
-        max_length=255,
-        blank=True,
-        help_text="Experimental or computational method (e.g., ab initio CBS-QB3)"
-    )
-    
-    class Meta:
-        db_table = 'chemked_rate_coefficient'
-        verbose_name = 'Rate Coefficient Datapoint'
-        verbose_name_plural = 'Rate Coefficient Datapoints'
-
-    def __str__(self):
-        if self.rate_coefficient is None:
-            return "Rate coefficient (n/a)"
-        return f"k = {self.rate_coefficient:.2e} {self.rate_coefficient_units}"
-
-
 class IndependentVariableName(models.TextChoices):
     """Independent variables of a ChemKED speciation measurement datapoint"""
     TEMPERATURE = 'temperature', 'Temperature'
@@ -891,6 +758,12 @@ class IndependentVariableName(models.TextChoices):
     EQUIVALENCE_RATIO = 'equivalence-ratio', 'Equivalence Ratio'
     INITIAL_COMPOSITION = 'initial-composition', 'Initial Composition'
     PRESSURE = 'pressure', 'Pressure'
+
+
+class AuxiliaryIndependentName(models.TextChoices):
+    """auxiliary-profiles: independent: name"""
+    DISTANCE = 'distance', 'Distance'
+    TIME = 'time', 'Time'
 
 
 class AuxiliaryProfileType(models.TextChoices):
@@ -1103,7 +976,6 @@ class ConcentrationProfile(models.Model):
     )
     uncertainty_sourcetype = models.CharField(
         max_length=100,
-        choices=PropertySourceType.choices,
         blank=True,
         help_text="How the uncertainty was obtained"
     )
@@ -1115,7 +987,6 @@ class ConcentrationProfile(models.Model):
     )
     evaluated_standard_deviation_sourcetype = models.CharField(
         max_length=100,
-        choices=PropertySourceType.choices,
         blank=True
     )
     evaluated_standard_deviation_method = models.CharField(max_length=100, blank=True)
@@ -1144,6 +1015,7 @@ class AuxiliaryProfile(models.Model):
     profile_type = models.CharField(max_length=30, choices=AuxiliaryProfileType.choices)
     independent_name = models.CharField(
         max_length=30,
+        choices=AuxiliaryIndependentName.choices,
         help_text="Independent variable: distance or time"
     )
     independent_units = models.CharField(max_length=50)
@@ -1215,6 +1087,7 @@ class CommonProperties(models.Model):
         choices=IgnitionType.choices,
         blank=True
     )
+    ignition_amount = models.FloatField(null=True, blank=True)
 
     # Pressure + pressure rise
     pressure = models.FloatField(
@@ -1248,11 +1121,6 @@ class CommonProperties(models.Model):
         blank=True,
         help_text="Reactor volume in m³"
     )
-    reactor_volume_units = models.CharField(
-        max_length=20,
-        default='m3',
-        blank=True
-    )
     reactor_volume_quantity = models.ForeignKey(
         ValueWithUnit,
         on_delete=models.SET_NULL,
@@ -1264,11 +1132,6 @@ class CommonProperties(models.Model):
         null=True,
         blank=True,
         help_text="Residence time in seconds"
-    )
-    residence_time_units = models.CharField(
-        max_length=20,
-        default='s',
-        blank=True
     )
     residence_time_quantity = models.ForeignKey(
         ValueWithUnit,
@@ -1504,7 +1367,8 @@ class RCMData(models.Model):
         verbose_name_plural = 'RCM Data'
     
     def __str__(self):
-        return f"RCM: Tc={self.compressed_temperature}K, Pc={self.compressed_pressure/1e5:.1f}bar"
+        pressure = f"{self.compressed_pressure / 1e5:.1f}bar" if self.compressed_pressure is not None else "n/a"
+        return f"RCM: Tc={self.compressed_temperature}K, Pc={pressure}"
 
 
 class TimeHistory(models.Model):
@@ -1539,13 +1403,24 @@ class TimeHistory(models.Model):
     # Optional source filename (when data stored in external file)
     source_filename = models.CharField(max_length=500, blank=True)
     
-    # Optional overall uncertainty
+    # ChemKED uncertainty: a type with either one value for all rows, or a column of the
+    # rows with its units
     uncertainty_type = models.CharField(
         max_length=20, 
         choices=UncertaintyType.choices,
         blank=True
     )
-    uncertainty_value = models.FloatField(null=True, blank=True)
+    uncertainty_value = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text="Uncertainty of every row, as the file gives it (e.g. '0.5 bar')"
+    )
+    uncertainty_column = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text="Column of the rows that holds the uncertainty"
+    )
+    uncertainty_units = models.CharField(max_length=20, blank=True)
     
     class Meta:
         db_table = 'chemked_time_histories'
@@ -1617,17 +1492,6 @@ class CompositionSpecies(models.Model):
     
     # Species identification
     species_name = models.CharField(max_length=255, db_index=True)
-    chem_name = models.CharField(
-        max_length=255,
-        blank=True,
-        help_text="Human-readable chemical name (e.g., 'methanol')"
-    )
-    cas = models.CharField(
-        max_length=50,
-        blank=True,
-        db_index=True,
-        help_text="CAS Registry Number"
-    )
     inchi = models.CharField(
         max_length=500, 
         blank=True, 
@@ -1641,6 +1505,13 @@ class CompositionSpecies(models.Model):
         null=True,
         blank=True,
         help_text="Atomic composition list of {element, amount}"
+    )
+    # A composition species gives at most one of InChI, SMILES and atomic-composition; the app
+    # derives the others from an InChI. These are the keys the file gives, which the export writes.
+    chemked_identifiers = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Identifier keys the ChemKED file gives (InChI, SMILES, atomic-composition)"
     )
     
     # Link to database Species if matched
@@ -1683,7 +1554,6 @@ class CompositionSpecies(models.Model):
     )
     amount_evaluated_standard_deviation_method = models.CharField(
         max_length=100,
-        choices=EvaluatedStandardDeviationMethod.choices,
         blank=True
     )
     
@@ -1774,65 +1644,6 @@ class SpeciesThermo(models.Model):
 
     def __str__(self):
         return f"Thermo for {self.species.species_name}"
-
-
-class EvaluatedStandardDeviation(models.Model):
-    """
-    Evaluated standard deviation for a dataset property.
-    A dataset can have multiple entries (e.g., one for ignition delay, one per species).
-    """
-    dataset = models.ForeignKey(
-        ExperimentDataset,
-        on_delete=models.CASCADE,
-        related_name='evaluated_std_deviations'
-    )
-
-    reference = models.CharField(
-        max_length=100,
-        help_text="Property this applies to (e.g., 'ignition delay', 'composition', 'laminar burning velocity')"
-    )
-    kind = models.CharField(
-        max_length=20,
-        choices=UncertaintyType.choices,
-        help_text="Absolute or relative"
-    )
-    method = models.CharField(
-        max_length=100,
-        choices=EvaluatedStandardDeviationMethod.choices,
-        help_text="Method used to evaluate"
-    )
-    value = models.FloatField(
-        help_text="Standard deviation value"
-    )
-    units = models.CharField(
-        max_length=50,
-        help_text="Units of the standard deviation value"
-    )
-    sourcetype = models.CharField(
-        max_length=100,
-        blank=True,
-        choices=PropertySourceType.choices,
-        help_text="How the standard deviation was obtained"
-    )
-
-    # Optional: species-specific standard deviation
-    species = models.ForeignKey(
-        CompositionSpecies,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name='evaluated_std_deviations',
-        help_text="For species-specific standard deviation (e.g., per-species in BSFSM)"
-    )
-
-    class Meta:
-        db_table = 'chemked_evaluated_std_deviation'
-        verbose_name = 'Evaluated Standard Deviation'
-        verbose_name_plural = 'Evaluated Standard Deviations'
-
-    def __str__(self):
-        species_str = f" ({self.species.species_name})" if self.species else ""
-        return f"σ={self.value} {self.units} [{self.reference}{species_str}]"
 
 
 class Submission(models.Model):

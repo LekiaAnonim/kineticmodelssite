@@ -1,20 +1,20 @@
-"""Append ChemKED dataset DOI rows to ``mappings/prometheus.sssom.tsv``.
+"""Append ChemKED reference DOI rows to ``mappings/prometheus.sssom.tsv``.
 
 The original ``generate_sssom.py`` emitted a ``promref:`` row only for references
 it happened to parse out of curated YAML, so most ExperimentDataset DOIs never got
 a mapping row. This command closes that in-house gap directly from the database:
+``ExperimentDataset.reference_doi`` -> ``promref:<slug>`` (publication identity),
+as ``skos:exactMatch`` to ``doi:<id>``.
 
-  * ``ExperimentDataset.reference_doi`` -> ``promref:<slug>`` (publication identity)
-  * ``ExperimentDataset.file_doi``      -> ``promds:<slug>``  (dataset identity)
-
-Both are ``skos:exactMatch`` to ``doi:<id>``. Rows are grouped by DOI so each
-publication/dataset gets exactly one subject, and the command is idempotent twice
-over: it skips any ``(subject, predicate, object)`` already in the TSV *and* any DOI
-already asserted under the same prefix (so re-running never mints a rival subject
-for a DOI that ``generate_sssom.py`` already covered).
+A ChemKED file has no DOI of its own (ReSpecTh's file DOI is not part of ChemKED), so
+there are no dataset-identity rows. Rows are grouped by DOI so each publication gets
+exactly one subject, and the command is idempotent twice over: it skips any
+``(subject, predicate, object)`` already in the TSV *and* any DOI already asserted
+under ``promref:`` (so re-running never mints a rival subject for a DOI that
+``generate_sssom.py`` already covered).
 
 Append-only (no header rewrite). Import with ``import_sssom`` then attach foreign
-keys with ``link_semantic_mappings`` (its DOI matcher links both prefixes to the
+keys with ``link_semantic_mappings`` (its DOI matcher links the rows to the
 ExperimentDataset automatically -- no linker change needed).
 """
 
@@ -83,8 +83,8 @@ def _reference_label(authors, year, journal):
 
 class Command(BaseCommand):
     help = (
-        "Append promref: (reference_doi) and promds: (file_doi) SSSOM rows for "
-        "ExperimentDatasets to prometheus.sssom.tsv (idempotent)."
+        "Append promref: (reference_doi) SSSOM rows for ExperimentDatasets to "
+        "prometheus.sssom.tsv (idempotent)."
     )
 
     def add_arguments(self, parser):
@@ -101,10 +101,9 @@ class Command(BaseCommand):
             self.stderr.write(self.style.ERROR(f"SSSOM file not found: {path}"))
             return
 
-        # Idempotency: exact triple keys + DOIs already asserted per prefix.
+        # Idempotency: exact triple keys + DOIs already asserted under promref:.
         existing_keys = set()
         promref_dois = set()
-        promds_dois = set()
         with path.open(newline="", encoding="utf-8") as fh:
             data_lines = (line for line in fh if not line.startswith("#"))
             for row in csv.DictReader(data_lines, delimiter="\t"):
@@ -115,14 +114,11 @@ class Command(BaseCommand):
                     doi = _norm_doi(obj[len("doi:"):]).lower()
                     if subj.startswith("promref:"):
                         promref_dois.add(doi)
-                    elif subj.startswith("promds:"):
-                        promds_dois.add(doi)
 
         today = date.today().isoformat()
 
-        # Group by DOI so each publication/dataset yields one subject.
+        # Group by DOI so each publication yields one subject.
         ref_rows = OrderedDict()  # doi -> [subject, label]
-        ds_rows = OrderedDict()
         for ds in ExperimentDataset.objects.prefetch_related("reference_authors"):
             ref_doi = _norm_doi(ds.reference_doi)
             if ref_doi and ref_doi.lower() not in promref_dois and ref_doi not in ref_rows:
@@ -130,13 +126,6 @@ class Command(BaseCommand):
                 label = _reference_label(authors, ds.reference_year, ds.reference_journal)
                 subject = f"promref:{_slug(label)}" if _slug(label) else f"promref:{_slug(ref_doi)}"
                 ref_rows[ref_doi] = [subject, label]
-
-            file_doi = _norm_doi(ds.file_doi)
-            if file_doi and file_doi.lower() not in promds_dois and file_doi not in ds_rows:
-                local = file_doi.split("/")[-1] or file_doi
-                subject = f"promds:{_slug(local)}"
-                label = ds.chemked_file_path or file_doi
-                ds_rows[file_doi] = [subject, label]
 
         new_rows = []
         for doi, (subject, label) in ref_rows.items():
@@ -151,20 +140,6 @@ class Command(BaseCommand):
                     "Publication identity asserted from the reference DOI in the dataset.",
                 ]
             )
-        ref_count = len(new_rows)
-        for doi, (subject, label) in ds_rows.items():
-            key = (subject, PREDICATE, f"doi:{doi}")
-            if key in existing_keys:
-                continue
-            existing_keys.add(key)
-            new_rows.append(
-                [
-                    subject, label, PREDICATE, f"doi:{doi}", label, JUSTIFICATION,
-                    "experiment-dataset.file_doi", "1.0", TOOL, today, AUTHOR_ID,
-                    "Dataset identity asserted from the ReSpecTh/file DOI.",
-                ]
-            )
-        ds_count = len(new_rows) - ref_count
 
         if not new_rows:
             self.stdout.write(
@@ -177,8 +152,7 @@ class Command(BaseCommand):
                 self.stdout.write("\t".join(r))
             self.stdout.write(
                 self.style.SUCCESS(
-                    f"[dry-run] {len(new_rows)} rows would be appended "
-                    f"(promref {ref_count}, promds {ds_count})."
+                    f"[dry-run] {len(new_rows)} promref rows would be appended."
                 )
             )
             return
@@ -188,7 +162,6 @@ class Command(BaseCommand):
                 fh.write("\t".join(r) + "\n")
         self.stdout.write(
             self.style.SUCCESS(
-                f"Appended {len(new_rows)} rows to {path.name} "
-                f"(promref {ref_count}, promds {ds_count})."
+                f"Appended {len(new_rows)} promref rows to {path.name}."
             )
         )

@@ -28,7 +28,9 @@ def make_composition(*components):
 
 
 def make_dataset(path, experiment_type="ignition delay", common_composition=None, **common):
-    dataset = cm.ExperimentDataset.objects.create(chemked_file_path=path, experiment_type=experiment_type)
+    dataset = cm.ExperimentDataset.objects.create(
+        chemked_file_path=path, experiment_type=experiment_type, reference_year=2020
+    )
     if common_composition is not None or common:
         cm.CommonProperties.objects.create(dataset=dataset, composition=common_composition, **common)
     return dataset

@@ -109,7 +109,8 @@ class RecordFilterTests(TestCase):
 class DataLicenceTests(TestCase):
     def setUp(self):
         self.dataset = ExperimentDataset.objects.create(
-            chemked_file_path="test/a.yaml", experiment_type="ignition delay", reference_doi="10.1000/paper")
+            chemked_file_path="test/a.yaml", experiment_type="ignition delay", reference_doi="10.1000/paper",
+            reference_year=2020)
         self.model = db.KineticModel.objects.create(model_name="Licence model")
 
     def test_dry_run_then_apply_to_datasets_only(self):
