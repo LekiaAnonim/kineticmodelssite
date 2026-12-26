@@ -1,27 +1,26 @@
-{% load math_filters %}
-{# The preview of an experimental dataset (views.DatasetPreviewView): what the preview panel loads #}
+{% load static math_filters %}
+{# The preview of an experimental dataset (views.DatasetPreviewView): what the preview panel loads. Composed from the Figma "Prometheus · Publication details" (140:2236); database/css/preview.css names the component of each part #}
 <div class="pv pv--dataset">
-    <p class="pv-meta">
-        <span class="pv-type">{{ dataset.experiment_type|capfirst|default:"Experiment type not given" }}</span>
-        <span>Dataset {{ dataset.pk }}</span>
-        <span aria-hidden="true">·</span>
-        <span>ChemKED {{ dataset.chemked_version }}</span>
-        {% if not dataset.is_valid %}<span aria-hidden="true">·</span><span>Not valid</span>{% endif %}
-    </p>
+    <!-- Classification (Figma 140:2279) -->
+    <div class="pv-class">
+        <span class="pv-pill">{{ dataset.experiment_type|capfirst|default:"Experiment type not given" }}</span>
+        <span class="pv-id">Dataset {{ dataset.pk }} · ChemKED {{ dataset.chemked_version }}{% if not dataset.is_valid %} · Not valid{% endif %}</span>
+    </div>
 
+    <!-- Facts (Figma 140:2331) -->
     <dl class="pv-stats" aria-label="Conditions of this dataset">
         <div><dt>Datapoints</dt><dd>{{ conditions.count }}</dd></div>
         <div>
             <dt>Temperature</dt>
-            <dd>{% if conditions.min_temp is not None %}{{ conditions.min_temp|floatformat:0 }}{% if conditions.max_temp != conditions.min_temp %}–{{ conditions.max_temp|floatformat:0 }}{% endif %}<span class="pv-unit">K</span>{% else %}—{% endif %}</dd>
+            <dd>{% if conditions.min_temp is not None %}{% with low=conditions.min_temp|floatformat:0 high=conditions.max_temp|floatformat:0 %}{{ low }}{% if high != low %}–{{ high }}{% endif %}{% endwith %}<span class="pv-unit">K</span>{% else %}—{% endif %}</dd>
         </div>
         <div>
             <dt>Pressure</dt>
-            <dd>{% if conditions.min_pressure is not None %}{{ conditions.min_pressure|divide:101325|floatformat:"-2" }}{% if conditions.max_pressure != conditions.min_pressure %}–{{ conditions.max_pressure|divide:101325|floatformat:"-2" }}{% endif %}<span class="pv-unit">atm</span>{% else %}—{% endif %}</dd>
+            <dd>{% if conditions.min_pressure is not None %}{% with low=conditions.min_pressure|divide:101325|floatformat:"-2" high=conditions.max_pressure|divide:101325|floatformat:"-2" %}{{ low }}{% if high != low %}–{{ high }}{% endif %}{% endwith %}<span class="pv-unit">atm</span>{% else %}—{% endif %}</dd>
         </div>
         <div>
             <dt>Equivalence ratio</dt>
-            <dd>{% if conditions.min_phi is not None %}{{ conditions.min_phi|floatformat:"-2" }}{% if conditions.max_phi != conditions.min_phi %}–{{ conditions.max_phi|floatformat:"-2" }}{% endif %}{% else %}—{% endif %}</dd>
+            <dd>{% if conditions.min_phi is not None %}{% with low=conditions.min_phi|floatformat:"-2" high=conditions.max_phi|floatformat:"-2" %}{{ low }}{% if high != low %}–{{ high }}{% endif %}{% endwith %}{% else %}—{% endif %}</dd>
         </div>
         {% if ignition_delays and ignition_delays.min_delay is not None %}
         <div>
@@ -31,15 +30,19 @@
         {% endif %}
     </dl>
 
-    <dl class="pv-facts">
-        <div><dt>Apparatus</dt><dd>{% if dataset.apparatus %}{{ dataset.apparatus.get_kind_display|default:dataset.apparatus.kind|capfirst }}{% if dataset.apparatus.institution %}, {{ dataset.apparatus.institution }}{% endif %}{% if dataset.apparatus.facility %} ({{ dataset.apparatus.facility }}){% endif %}{% else %}Not given{% endif %}</dd></div>
-        {% if mixture %}
-        <div><dt>Mixture</dt><dd><span class="pv-tags">{% for species in mixture|slice:":8" %}<span class="pv-tag">{{ species.species_name }}{% if species.amount is not None %} {{ species.amount|floatformat:"-4" }}{% endif %}</span>{% endfor %}{% if mixture|length > 8 %}<span class="pv-tag">+{{ mixture|length|add:"-8" }}</span>{% endif %}</span>{% if dataset.common_properties.composition.kind %}<span class="pv-file__note">as {{ dataset.common_properties.composition.kind }}</span>{% endif %}</dd></div>
-        {% endif %}
-        {% if dataset.method %}<div><dt>Method</dt><dd>{{ dataset.method|truncatechars:240 }}</dd></div>{% endif %}
-    </dl>
+    <!-- Record fields (Figma 140:2347) -->
+    <section class="pv-group" aria-labelledby="pv-record-{{ dataset.pk }}">
+        <h3 id="pv-record-{{ dataset.pk }}">Experiment</h3>
+        <dl class="pv-facts">
+            <div><dt>Apparatus</dt><dd>{% if dataset.apparatus %}{{ dataset.apparatus.get_kind_display|default:dataset.apparatus.kind|capfirst }}{% if dataset.apparatus.institution %}, {{ dataset.apparatus.institution }}{% endif %}{% if dataset.apparatus.facility %} ({{ dataset.apparatus.facility }}){% endif %}{% else %}Not given{% endif %}</dd></div>
+            {% if mixture %}
+            <div><dt>Mixture</dt><dd><span class="pv-tags">{% for species in mixture|slice:":8" %}<span class="pv-tag">{{ species.species_name }}{% if species.amount is not None %} {{ species.amount|floatformat:"-4" }}{% endif %}</span>{% endfor %}{% if mixture|length > 8 %}<span class="pv-tag">+{{ mixture|length|add:"-8" }}</span>{% endif %}</span>{% if dataset.common_properties.composition.kind %}<span class="pv-file__note">as {{ dataset.common_properties.composition.kind }}</span>{% endif %}</dd></div>
+            {% endif %}
+            {% if dataset.method %}<div><dt>Method</dt><dd>{{ dataset.method|truncatechars:240 }}</dd></div>{% endif %}
+        </dl>
+    </section>
 
-    <section aria-labelledby="pv-reference-{{ dataset.pk }}">
+    <section class="pv-group" aria-labelledby="pv-reference-{{ dataset.pk }}">
         <h3 id="pv-reference-{{ dataset.pk }}">Reference</h3>
         <div class="pv-source">
             {% if authors %}
@@ -53,7 +56,7 @@
         </div>
     </section>
 
-    <section aria-labelledby="pv-yaml-{{ dataset.pk }}">
+    <section class="pv-group" aria-labelledby="pv-yaml-{{ dataset.pk }}">
         <div class="pv-file__head">
             <h3 id="pv-yaml-{{ dataset.pk }}">ChemKED file</h3>
             <span class="pv-file__name">{{ dataset.chemked_file_path }}</span>
@@ -67,13 +70,13 @@
         <p class="pv-file__note">The YAML download of this dataset, written here with {% if yaml.shown_points < yaml.total_points %}its first {{ yaml.shown_points }} of {{ yaml.total_points }} datapoints{% else %}all its datapoints{% endif %}.</p>
     </section>
 
-    <section aria-labelledby="pv-downloads-{{ dataset.pk }}">
+    <section class="pv-group" aria-labelledby="pv-downloads-{{ dataset.pk }}">
         <h3 id="pv-downloads-{{ dataset.pk }}">Download</h3>
-        <span class="pv-links">
-            <a href="{% url 'chemked_database:dataset-export' pk=dataset.pk %}?format=yaml">ChemKED YAML</a>
-            <a href="{% url 'chemked_database:dataset-export' pk=dataset.pk %}?format=xml">ReSpecTh XML</a>
-            <a href="{% url 'chemked_database:dataset-export' pk=dataset.pk %}?format=csv">Datapoints CSV</a>
-            {% with url=dataset.source_file_url %}{% if url %}<a href="{{ url }}" target="_blank" rel="noopener">File in ChemKED-database</a>{% endif %}{% endwith %}
-        </span>
+        <div class="pv-downloads">
+            <a class="pv-download" href="{% url 'chemked_database:dataset-export' pk=dataset.pk %}?format=yaml"><img class="app-icon" src="{% static 'database/images/icons/download-111827-24.svg' %}" alt="" width="18" height="18">ChemKED YAML</a>
+            <a class="pv-download" href="{% url 'chemked_database:dataset-export' pk=dataset.pk %}?format=xml"><img class="app-icon" src="{% static 'database/images/icons/download-111827-24.svg' %}" alt="" width="18" height="18">ReSpecTh XML</a>
+            <a class="pv-download" href="{% url 'chemked_database:dataset-export' pk=dataset.pk %}?format=csv"><img class="app-icon" src="{% static 'database/images/icons/download-111827-24.svg' %}" alt="" width="18" height="18">Datapoints CSV</a>
+        </div>
+        {% with url=dataset.source_file_url %}{% if url %}<span class="pv-links"><a href="{{ url }}" target="_blank" rel="noopener">File in ChemKED-database</a></span>{% endif %}{% endwith %}
     </section>
 </div>

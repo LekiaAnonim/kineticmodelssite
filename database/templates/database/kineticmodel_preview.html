@@ -1,14 +1,13 @@
-{% load utils %}
-{# The preview of a kinetic model (views.KineticModelPreview): what the preview panel loads #}
+{% load static utils %}
+{# The preview of a kinetic model (views.KineticModelPreview): what the preview panel loads. Composed from the Figma "Prometheus · Publication details" (140:2236); database/css/preview.css names the component of each part #}
 <div class="pv pv--model">
-    <p class="pv-meta">
-        <span>Model {{ kinetic_model.pk }}</span>
-        {% if kinetic_model.prime_id %}<span aria-hidden="true">·</span><span>PrIMe {{ kinetic_model.prime_id }}</span>{% endif %}
-        {% if kinetic_model.version %}<span aria-hidden="true">·</span><span>Version {{ kinetic_model.version }}</span>{% endif %}
-        {% if kinetic_model.model_format %}<span aria-hidden="true">·</span><span>{{ kinetic_model.model_format }}</span>{% endif %}
-        {% if kinetic_model.license %}<span aria-hidden="true">·</span><span>{{ kinetic_model.license }}</span>{% endif %}
-    </p>
+    <!-- Classification (Figma 140:2279) -->
+    <div class="pv-class">
+        <span class="pv-pill">{{ kinetic_model.model_format|default:"Kinetic model" }}</span>
+        <span class="pv-id">Model {{ kinetic_model.pk }}{% if kinetic_model.prime_id %} · PrIMe {{ kinetic_model.prime_id }}{% endif %}{% if kinetic_model.version %} · Version {{ kinetic_model.version }}{% endif %}{% if kinetic_model.license %} · {{ kinetic_model.license }}{% endif %}</span>
+    </div>
 
+    <!-- Facts (Figma 140:2331) -->
     <dl class="pv-stats" aria-label="Records of this model">
         <div><dt>Species</dt><dd>{{ kinetic_model.species_count }}</dd></div>
         <div><dt>Reactions</dt><dd>{{ kinetic_model.reaction_count }}</dd></div>
@@ -16,7 +15,7 @@
         <div><dt>Transport entries</dt><dd>{{ kinetic_model.transport_count }}</dd></div>
     </dl>
 
-    <section aria-labelledby="pv-source-{{ kinetic_model.pk }}">
+    <section class="pv-group" aria-labelledby="pv-source-{{ kinetic_model.pk }}">
         <h3 id="pv-source-{{ kinetic_model.pk }}">Source</h3>
         {% with source=kinetic_model.source %}
         {% if source %}
@@ -40,7 +39,7 @@
         {% endwith %}
     </section>
 
-    <section aria-labelledby="pv-file-{{ kinetic_model.pk }}">
+    <section class="pv-group" aria-labelledby="pv-file-{{ kinetic_model.pk }}">
         <div class="pv-file__head">
             <h3 id="pv-file-{{ kinetic_model.pk }}">Mechanism file</h3>
             {% if excerpt %}<span class="pv-file__name">{{ excerpt.name }}</span>{% endif %}
@@ -61,15 +60,15 @@
         {% endif %}
     </section>
 
-    <section aria-labelledby="pv-downloads-{{ kinetic_model.pk }}">
+    <section class="pv-group" aria-labelledby="pv-downloads-{{ kinetic_model.pk }}">
         <h3 id="pv-downloads-{{ kinetic_model.pk }}">Download</h3>
-        <span class="pv-links">
+        <div class="pv-downloads">
             {% if has_original %}
-            <a href="{% url 'kinetic-model-download' kinetic_model.pk 'chemkin-original' %}">Original CHEMKIN (zip)</a>
-            <a href="{% url 'kinetic-model-download' kinetic_model.pk 'cantera-original' %}">Original as Cantera YAML</a>
+            <a class="pv-download" href="{% url 'kinetic-model-download' kinetic_model.pk 'chemkin-original' %}"><img class="app-icon" src="{% static 'database/images/icons/download-111827-24.svg' %}" alt="" width="18" height="18">Original CHEMKIN (zip)</a>
+            <a class="pv-download" href="{% url 'kinetic-model-download' kinetic_model.pk 'cantera-original' %}"><img class="app-icon" src="{% static 'database/images/icons/download-111827-24.svg' %}" alt="" width="18" height="18">Original as Cantera YAML</a>
             {% endif %}
-            <a href="{% url 'kinetic-model-download' kinetic_model.pk 'chemkin' %}">CHEMKIN from Prometheus (zip)</a>
-            <a href="{% url 'kinetic-model-download' kinetic_model.pk 'cantera' %}">Cantera YAML from Prometheus</a>
-        </span>
+            <a class="pv-download" href="{% url 'kinetic-model-download' kinetic_model.pk 'chemkin' %}"><img class="app-icon" src="{% static 'database/images/icons/download-111827-24.svg' %}" alt="" width="18" height="18">CHEMKIN from Prometheus (zip)</a>
+            <a class="pv-download" href="{% url 'kinetic-model-download' kinetic_model.pk 'cantera' %}"><img class="app-icon" src="{% static 'database/images/icons/download-111827-24.svg' %}" alt="" width="18" height="18">Cantera YAML from Prometheus</a>
+        </div>
     </section>
 </div>

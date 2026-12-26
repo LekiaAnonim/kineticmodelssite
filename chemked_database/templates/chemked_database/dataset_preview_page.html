@@ -1,25 +1,29 @@
 {% extends "base.html" %}
 {% load static %}
-{# The preview of a dataset opened as a page (a modified click, or no JavaScript) #}
+{# The preview of a dataset opened as a page (a modified click, or no JavaScript). Breadcrumb, panel and buttons from the Figma "Prometheus · Publication details" (140:2236) #}
 
 {% block title %}Preview of {{ dataset.chemked_file_path|truncatechars:60 }} | ChemKED | Prometheus{% endblock %}
 
 {% block extra_css %}
+{% include "database/sources_styles.html" %}
 <link rel="stylesheet" href="{% static 'database/css/preview.css' %}">
 {% endblock %}
 
 {% block content %}
-<div class="pv-page">
-    <nav aria-label="Breadcrumb">
-        <ol class="breadcrumb">
-            <li class="breadcrumb-item"><a href="{% url 'chemked_database:dataset-list' %}">Datasets</a></li>
-            <li class="breadcrumb-item active" aria-current="page">Preview</li>
+<div class="src-ui pv-page">
+    <nav class="src-crumbs" aria-label="Breadcrumb">
+        <ol>
+            <li><a href="{% url 'home' %}">Home</a></li>
+            <li><a href="{% url 'chemked_database:dataset-list' %}">Datasets</a></li>
+            <li aria-current="page">Preview</li>
         </ol>
     </nav>
     <section class="app-panel pv-page__panel" aria-labelledby="pv-page-title">
-        <h1 id="pv-page-title" class="h4">{{ dataset.chemked_file_path }}</h1>
+        <h1 id="pv-page-title">{{ dataset.chemked_file_path }}</h1>
         {% include "chemked_database/partials/dataset_preview.html" %}
-        <p class="mt-3 mb-0"><a class="app-btn" href="{% url 'chemked_database:dataset-detail' dataset.pk %}">Open full page</a></p>
+        <div class="pv-page__actions">
+            <a class="app-btn" href="{% url 'chemked_database:dataset-detail' dataset.pk %}">Open full page</a>
+        </div>
     </section>
 </div>
 {% endblock %}
