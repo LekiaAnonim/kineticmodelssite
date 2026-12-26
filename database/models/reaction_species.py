@@ -160,9 +160,17 @@ class Species(models.Model):
 
     @property
     def formula(self):
-        isomers = Isomer.objects.filter(species=self)
-        if isomers:
-            return isomers.first().formula.formula
+        """The formula of the species' first isomer (lowest id), or None if it has no isomers.
+
+        A page that shows many species prefetches "isomers" with their formulas, and then this
+        makes no query. Without the prefetch it makes one query.
+        """
+        if "isomers" in getattr(self, "_prefetched_objects_cache", {}):
+            isomer = min(self.isomers.all(), key=lambda isomer: isomer.pk, default=None)
+        else:
+            isomer = self.isomers.select_related("formula").order_by("pk").first()
+        if isomer:
+            return isomer.formula.formula
 
     @property
     def inchikey(self):

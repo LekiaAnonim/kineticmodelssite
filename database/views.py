@@ -10,7 +10,7 @@ from kms.access import SiteLoginRequiredMixin
 from django.http import Http404, HttpResponseRedirect
 from django.urls import reverse, reverse_lazy
 from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Count, Prefetch, Q, prefetch_related_objects
 from django.views import View
 from django.views.generic import TemplateView, DetailView, ListView
 from django.views.generic.edit import FormView, CreateView, UpdateView, DeleteView
@@ -524,6 +524,11 @@ class ReactionDetail(DetailView):
         return context
 
 
+def isomers_with_formula():
+    """The isomers for a prefetch that Species.formula reads (lowest id first), with formulas."""
+    return models.Isomer.objects.select_related("formula").order_by("pk")
+
+
 @SidebarLookup
 class KineticModelDetail(DetailView):
     model = KineticModel
@@ -559,7 +564,25 @@ class KineticModelDetail(DetailView):
             transport_comment = transport_by_species.get(species_id)
             thermo_transport.append((thermo_comment, transport_comment))
         
-        kinetics_data = kinetic_model.kineticscomment_set.order_by("kinetics__reaction__id")
+        # The page's rows with their reactions, and the equations' species with their formulas, in
+        # three queries. The paginator slices the queryset, so only the page's rows are prefetched.
+        # A model can have two rates for one reaction, and pk keeps their order fixed from one
+        # page to the next.
+        kinetics_data = (
+            kinetic_model.kineticscomment_set
+            .select_related("kinetics__reaction")
+            .prefetch_related(
+                Prefetch(
+                    "kinetics__reaction__stoichiometry_set",
+                    queryset=models.Stoichiometry.objects.select_related("species").order_by("pk"),
+                ),
+                Prefetch(
+                    "kinetics__reaction__stoichiometry_set__species__isomers",
+                    queryset=isomers_with_formula(),
+                ),
+            )
+            .order_by("kinetics__reaction__id", "pk")
+        )
 
         paginator1 = Paginator(thermo_transport, self.paginate_per_page)
         page1 = self.request.GET.get("page1", 1)
@@ -569,6 +592,14 @@ class KineticModelDetail(DetailView):
             paginated_thermo_transport = paginator1.page(1)
         except EmptyPage:
             paginated_thermo_transport = paginator1.page(paginator1.num_pages)
+        # The formulas of the species on this page only, in one query
+        page_species = []
+        for thermo_comment, transport_comment in paginated_thermo_transport:
+            if thermo_comment:
+                page_species.append(thermo_comment.thermo.species)
+            if transport_comment:
+                page_species.append(transport_comment.transport.species)
+        prefetch_related_objects(page_species, Prefetch("isomers", queryset=isomers_with_formula()))
 
         paginator2 = Paginator(kinetics_data, self.paginate_per_page)
         page2 = self.request.GET.get("page2", 1)
