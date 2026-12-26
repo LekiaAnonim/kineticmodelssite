@@ -14,6 +14,12 @@ urlpatterns = [
     # Datasets
     path("datasets/", views.DatasetListView.as_view(), name="dataset-list"),
     path("dataset/<int:pk>/", views.DatasetDetailView.as_view(), name="dataset-detail"),
+    path("dataset/<int:pk>/preview/", views.DatasetPreviewView.as_view(), name="dataset-preview"),
+
+    # Publications the datasets come from: by DOI, or by year and citation without one
+    path("publications/", views.PublicationListView.as_view(), name="publication-list"),
+    path("publications/doi/<path:doi>/", views.PublicationDetailView.as_view(), name="publication-doi"),
+    path("publications/<int:year>/<slug:slug>/", views.PublicationDetailView.as_view(), name="publication"),
     
     # Dataset Creation & Import
     path("dataset/create/", views.DatasetCreateWizardView.as_view(), name="dataset-create"),

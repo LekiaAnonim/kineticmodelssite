@@ -28,6 +28,7 @@
         <nav class="ck-tabs" aria-label="Experimental data">
             <a class="ck-tab is-active" href="{% url 'chemked_database:apparatus-list' %}" aria-current="page">Apparatus</a>
             <a class="ck-tab" href="{% url 'chemked_database:dataset-list' %}">Datasets</a>
+            <a class="ck-tab" href="{% url 'chemked_database:publication-list' %}">Publications</a>
         </nav>
         {% if apparatus_list %}
         {% regroup apparatus_list|dictsort:"kind" by kind as kinds %}

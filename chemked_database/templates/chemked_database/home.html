@@ -32,7 +32,8 @@
                 <label class="visually-hidden" for="ck-scope">Search in</label>
                 <select class="app-search__scope" id="ck-scope">
                     <option value="species" data-action="{% url 'chemked_database:species-search' %}" data-name="q" data-placeholder="Search species by name, InChI or SMILES…">Species</option>
-                    <option value="datasets" data-action="{% url 'chemked_database:dataset-list' %}" data-name="species" data-placeholder="Find the datasets whose mixtures contain a species…">Datasets</option>
+                    <option value="datasets" data-action="{% url 'chemked_database:dataset-list' %}" data-name="q" data-placeholder="Find datasets by species, author, DOI, journal or year…">Datasets</option>
+                    <option value="publications" data-action="{% url 'chemked_database:publication-list' %}" data-name="q" data-placeholder="Find publications by author, DOI, journal or year…">Publications</option>
                 </select>
                 <div class="app-search__query">
                     <img class="app-icon" src="{% static 'database/images/icons/search.svg' %}" alt="" width="20" height="20">

@@ -73,6 +73,7 @@
                                 <th scope="col">Model name</th>
                                 <th scope="col" class="is-end">Species</th>
                                 <th scope="col" class="is-end">Reactions</th>
+                                <th scope="col"><span class="visually-hidden">Preview</span></th>
                                 <th scope="col"><span class="visually-hidden">Open</span></th>
                             </tr>
                         </thead>
@@ -80,8 +81,9 @@
                             {% for km in kinetic_models %}
                             <tr class="clickable-row" data-href="{% url 'kinetic-model-detail' km.pk %}">
                                 <td><a href="{% url 'kinetic-model-detail' km.pk %}">{{ km.model_name }}</a></td>
-                                <td class="is-number">{{ km.species.count|default:"—" }}</td>
-                                <td class="is-number">{{ km.kinetics.count|default:"—" }}</td>
+                                <td class="is-number">{{ km.species_count|default:"—" }}</td>
+                                <td class="is-number">{{ km.reaction_count|default:"—" }}</td>
+                                <td class="is-end"><a class="pv-trigger" href="{% url 'kinetic-model-preview' km.pk %}" data-preview-url="{% url 'kinetic-model-preview' km.pk %}" data-preview-title="{{ km.model_name }}" data-preview-kicker="Kinetic model {{ km.pk }}" data-preview-open="{% url 'kinetic-model-detail' km.pk %}" aria-controls="preview-drawer" aria-expanded="false" aria-label="Preview {{ km.model_name }}"><i class="bi bi-eye" aria-hidden="true"></i>Preview</a></td>
                                 <td class="is-end"><img class="app-icon" src="{% static 'database/images/icons/arrow-right.svg' %}" alt="" width="15" height="15"></td>
                             </tr>
                             {% endfor %}
@@ -95,6 +97,21 @@
                     <p class="src-detail__empty-text">This publication is in the database, but no kinetic models are linked to its source record.</p>
                     <a class="app-btn-secondary src-btn--accent src-btn--tall" href="{% url 'kinetic-model-list' %}">Browse kinetic models</a>
                 </div>
+                {% endif %}
+            </section>
+
+            <!-- The experiments from the same publication (chemked_database.references) -->
+            <section class="app-panel src-detail__models" aria-labelledby="src-experiments-title">
+                <div class="src-detail__section-head">
+                    <h2 id="src-experiments-title" class="app-panel__title"><img class="app-icon" src="{% static 'database/images/icons/flask-conical.svg' %}" alt="" width="20" height="20">Experimental data <span class="src-count">{{ experiment_count|default:0 }}</span></h2>
+                </div>
+                {% if experiments_url %}
+                <div class="src-detail__experiments">
+                    <p>{{ experiment_count|pluralize:"ChemKED dataset" }} {% if experiment_count == 1 %}comes{% else %}come{% endif %} from this publication{% if experiment_types %}: {{ experiment_types|join:", " }}{% endif %}.</p>
+                    <a class="app-btn-secondary src-btn--accent" href="{{ experiments_url }}">Open the experiments of this publication</a>
+                </div>
+                {% else %}
+                <p class="src-detail__experiments src-detail__note">No experimental dataset in ChemKED has this DOI{% if not source.doi %} (this source gives no DOI){% endif %}.</p>
                 {% endif %}
             </section>
 
@@ -167,12 +184,29 @@
             </div>
         </aside>
     </div>
+    {% include "partials/preview_drawer.html" %}
 </div>
 {% endblock %}
 
 {% block extra_css %}
 {% include "database/sources_styles.html" %}
+<link rel="stylesheet" href="{% static 'database/css/preview.css' %}">
 <style>
+.src-detail__experiments {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 20px;
+    margin: 0;
+    padding: 4px 24px 22px;
+    font-size: 14px;
+}
+
+.src-detail__experiments p {
+    margin: 0;
+}
+
 .src-detail .app-panel {
     border-radius: 12px;
 }
@@ -512,6 +546,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{% static 'database/js/preview.js' %}"></script>
 <script>
 document.querySelectorAll('.clickable-row').forEach(row => {
     row.addEventListener('click', function(event) {

@@ -1,0 +1,201 @@
+{% extends "base.html" %}
+{% load static math_filters utils %}
+{# One publication of experiments and its datasets (views.PublicationDetailView) #}
+
+{% block title %}{{ publication.first_authors|default:"Publication" }} {{ publication.year }} | ChemKED | Prometheus{% endblock %}
+
+{% block content %}
+<div class="ck-page ck-pub">
+    <nav class="ck-crumbs" aria-label="Breadcrumb">
+        <ol>
+            <li><a href="{% url 'home' %}">Home</a></li>
+            <li><a href="{% url 'chemked_database:home' %}">ChemKED</a></li>
+            <li><a href="{% url 'chemked_database:publication-list' %}">Publications</a></li>
+            <li aria-current="page">{{ publication.first_authors|default:"Publication" }} {{ publication.year }}</li>
+        </ol>
+    </nav>
+
+    <header class="app-panel ck-pub__identity" aria-labelledby="ck-pub-title">
+        <span class="ck-pub__kicker"><i class="bi bi-journal-text" aria-hidden="true"></i>Publication of experiments</span>
+        {% with title=sources.0.source_title %}
+        <h1 id="ck-pub-title">{% if title %}{{ title|titlecase }}{% else %}{{ publication.first_authors|default:"Authors not given" }} ({{ publication.year }}){% endif %}</h1>
+        {% endwith %}
+        {% if publication.authors %}<p class="ck-pub__authors">{{ publication.authors|join:"; " }}</p>{% endif %}
+        <p class="ck-pub__cite">{{ publication.citation }}</p>
+        {% if detail %}<p class="ck-pub__detail">{{ detail }}</p>{% endif %}
+        <div class="ck-pub__actions">
+            {% if publication.doi %}
+            <a class="app-btn" href="https://doi.org/{{ publication.doi }}" target="_blank" rel="noopener">Open DOI</a>
+            <span class="ck-pub__doi is-mono">{{ publication.doi }}</span>
+            {% else %}
+            <span class="ck-sub">This reference gives no DOI: the page is keyed on its year and citation.</span>
+            {% endif %}
+        </div>
+    </header>
+
+    {% if sources %}
+    <!-- The kinetic-model sources of the same publication -->
+    <section class="app-panel ck-pub__models" aria-labelledby="ck-pub-models-title">
+        <div class="ck-panel__head">
+            <h2 id="ck-pub-models-title" class="ck-panel__title"><i class="bi bi-diagram-3" aria-hidden="true"></i>Kinetic models from this publication</h2>
+        </div>
+        <ul class="ck-pub__sources">
+            {% for source in sources %}
+            <li>
+                <a class="ck-pub__source" href="{% url 'source-detail' source.pk %}">Source page: {% if source.source_title %}{{ source.source_title|titlecase }}{% else %}Untitled source{% endif %}</a>
+                {% with models=source.kineticmodel_set.all %}
+                {% if models %}
+                <span class="ck-sub">{% for model in models %}<a href="{% url 'kinetic-model-detail' model.pk %}">{{ model.model_name }}</a> ({{ model.species_count }} species, {{ model.reaction_count }} reactions){% if not forloop.last %}; {% endif %}{% endfor %}</span>
+                {% else %}
+                <span class="ck-sub">No kinetic model is linked to this source yet.</span>
+                {% endif %}
+                {% endwith %}
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
+
+    <section class="ck-pub__stats" aria-label="What the datasets of this publication cover">
+        <div class="app-panel ck-pub__stat"><span>Datasets</span><strong>{{ datasets|length }}</strong></div>
+        <div class="app-panel ck-pub__stat"><span>Datapoints</span><strong>{{ datapoint_total }}</strong></div>
+        <div class="app-panel ck-pub__stat"><span>Temperature</span><strong>{% if ranges.min_temp is not None %}{{ ranges.min_temp|floatformat:0 }}–{{ ranges.max_temp|floatformat:0 }} K{% else %}—{% endif %}</strong></div>
+        <div class="app-panel ck-pub__stat"><span>Pressure</span><strong>{% if ranges.min_pressure is not None %}{{ ranges.min_pressure|divide:101325|floatformat:"-2" }}–{{ ranges.max_pressure|divide:101325|floatformat:"-2" }} atm{% else %}—{% endif %}</strong></div>
+        <div class="app-panel ck-pub__stat"><span>Equivalence ratio</span><strong>{% if ranges.min_phi is not None %}{{ ranges.min_phi|floatformat:"-2" }}–{{ ranges.max_phi|floatformat:"-2" }}{% else %}—{% endif %}</strong></div>
+    </section>
+
+    <section class="app-panel" aria-labelledby="ck-pub-datasets-title">
+        <div class="ck-panel__head">
+            <h2 id="ck-pub-datasets-title" class="ck-panel__title"><i class="bi bi-table" aria-hidden="true"></i>Datasets <span class="ck-count">{{ datasets|length }}</span></h2>
+            {% if apparatus %}<span class="ck-panel__meta">{{ apparatus|join:"; " }}</span>{% endif %}
+        </div>
+        <div class="ck-table-wrap">
+            <table class="ck-table ck-pub__table">
+                <thead>
+                    <tr>
+                        <th scope="col">Dataset file</th>
+                        <th scope="col">Experiment type</th>
+                        <th scope="col" class="is-end">Points</th>
+                        <th scope="col"><span class="visually-hidden">Preview</span></th>
+                        <th scope="col"><span class="visually-hidden">Open</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for dataset in datasets %}
+                    <tr>
+                        <td>
+                            <a href="{% url 'chemked_database:dataset-detail' dataset.pk %}">{{ dataset.chemked_file_path }}</a>
+                            {% if dataset.apparatus %}<span class="ck-sub">{{ dataset.apparatus.kind|capfirst }}{% if dataset.apparatus.institution %} · {{ dataset.apparatus.institution|truncatechars:48 }}{% endif %}</span>{% endif %}
+                        </td>
+                        <td>{% include "chemked_database/partials/ck_type.html" with type=dataset.experiment_type %}</td>
+                        <td class="is-number">{{ dataset.datapoint_count }}</td>
+                        <td class="is-end"><a class="pv-trigger" href="{% url 'chemked_database:dataset-preview' dataset.pk %}" data-preview-url="{% url 'chemked_database:dataset-preview' dataset.pk %}" data-preview-title="{{ dataset.chemked_file_path }}" data-preview-kicker="Experimental dataset {{ dataset.pk }}" data-preview-open="{% url 'chemked_database:dataset-detail' dataset.pk %}" aria-controls="preview-drawer" aria-expanded="false" aria-label="Preview {{ dataset.chemked_file_path }}"><i class="bi bi-eye" aria-hidden="true"></i>Preview</a></td>
+                        <td class="is-end"><a href="{% url 'chemked_database:dataset-detail' dataset.pk %}" aria-label="Open dataset {{ dataset.pk }}"><img class="app-icon" src="{% static 'database/images/icons/chevron-right-8390a0-16.svg' %}" alt="" width="18" height="18"></a></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+    {% include "partials/preview_drawer.html" %}
+</div>
+{% endblock %}
+
+{% block extra_css %}
+{% include "chemked_database/partials/ck_styles.html" %}
+<link rel="stylesheet" href="{% static 'database/css/preview.css' %}">
+<style>
+.ck-pub__identity {
+    display: grid;
+    gap: 8px;
+    padding: 22px 24px;
+}
+
+.ck-pub__kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-gray-500);
+}
+
+.ck-pub .ck-pub__identity h1 {
+    font-size: 24px;
+    line-height: 1.3;
+}
+
+.ck-pub__authors {
+    margin: 0;
+    font-size: 14px;
+    color: var(--color-gray-800);
+}
+
+.ck-pub__cite,
+.ck-pub__detail {
+    margin: 0;
+    font-size: 13px;
+    color: var(--color-gray-600);
+}
+
+.ck-pub__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 16px;
+    margin-top: 6px;
+}
+
+.ck-pub__doi {
+    font-size: 12px;
+    color: var(--color-gray-600);
+}
+
+.ck-pub__sources {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 14px 20px 18px;
+    list-style: none;
+}
+
+.ck-pub__source {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.ck-pub__stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+}
+
+.ck-pub__stat {
+    display: grid;
+    gap: 4px;
+    padding: 14px 16px;
+}
+
+.ck-pub__stat span {
+    font-size: 12px;
+    color: var(--color-gray-500);
+}
+
+.ck-pub__stat strong {
+    font-family: var(--font-mono);
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--color-gray-900);
+}
+
+.ck-pub__table {
+    min-width: 640px;
+}
+</style>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'database/js/preview.js' %}"></script>
+{% endblock %}

@@ -7,6 +7,7 @@ Django-filter classes for filtering experimental datasets and datapoints.
 import django_filters
 from django.db.models import Q, Count
 
+from .references import filter_datasets, species_datasets
 from .models import (
     ExperimentDataset,
     ExperimentDatapoint,
@@ -89,15 +90,26 @@ class DatasetFilter(django_filters.FilterSet):
         label="Year (to)",
     )
 
+    # One box for everything: species, author, DOI, journal, year, file path, institution
+    q = django_filters.CharFilter(method="filter_search", label="Search", max_length=300)
+
+    # A bare DOI or a doi.org link, in any case; part of a DOI finds the DOIs that contain it
     reference_doi = django_filters.CharFilter(
-        lookup_expr="icontains",
-        label="DOI contains",
+        method="filter_doi",
+        label="DOI",
+        max_length=300,
     )
 
     reference_journal = django_filters.CharFilter(
         lookup_expr="icontains",
         label="Journal contains",
     )
+
+    # "Burke", "S. M. Burke" and "Burke, S." find the same reference author
+    author = django_filters.CharFilter(method="filter_author", label="Author", max_length=200)
+
+    # The journal or detail of the reference, or the title of its publication
+    publication = django_filters.CharFilter(method="filter_publication", label="Publication", max_length=300)
 
     species = django_filters.CharFilter(
         method="filter_by_species",
@@ -151,25 +163,37 @@ class DatasetFilter(django_filters.FilterSet):
         })
         self.form.fields["reference_doi"].widget.attrs.update({
             "class": "form-control form-control-sm filter-auto-submit",
-            "placeholder": "10.1016/...",
+            "placeholder": "10.1016/... or a doi.org link",
         })
 
     def filter_by_species(self, queryset, name, value):
         """Filter datasets containing a specific species."""
         if not value:
             return queryset
-        return queryset.filter(
-            Q(common_properties__composition__species__species_name__icontains=value) |
-            Q(datapoints__composition__species__species_name__icontains=value)
-        ).distinct()
+        return queryset.filter(species_datasets(value))
+
+    def filter_search(self, queryset, name, value):
+        return filter_datasets(queryset, q=value)
+
+    def filter_doi(self, queryset, name, value):
+        return filter_datasets(queryset, doi=value)
+
+    def filter_author(self, queryset, name, value):
+        return filter_datasets(queryset, author=value)
+
+    def filter_publication(self, queryset, name, value):
+        return filter_datasets(queryset, publication=value)
 
     class Meta:
         model = ExperimentDataset
         fields = [
+            "q",
             "experiment_type",
             "apparatus_kind",
             "reference_year_min",
             "reference_year_max",
+            "author",
+            "publication",
             "reference_doi",
             "reference_journal",
             "species",

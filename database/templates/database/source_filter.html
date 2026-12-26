@@ -34,6 +34,7 @@
             <h2 class="app-search__title">Find a source</h2>
             <div class="src-search__filters">
                 <span class="src-search__filter-label"><img class="app-icon" src="{% static 'database/images/icons/filter-111827.svg' %}" alt="" width="16" height="16">Filter by</span>
+                <label class="src-search__filter" for="{{ filter.form.author.id_for_label }}"><span>Author</span>{{ filter.form.author }}</label>
                 <label class="src-search__filter" for="{{ filter.form.journal_name.id_for_label }}"><span>Journal</span>{{ filter.form.journal_name }}</label>
                 <label class="src-search__filter src-search__filter--short" for="{{ filter.form.publication_year.id_for_label }}"><span>Year</span>{{ filter.form.publication_year }}</label>
                 <label class="src-search__filter" for="{{ filter.form.doi.id_for_label }}"><span>DOI</span>{{ filter.form.doi }}</label>

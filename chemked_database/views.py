@@ -19,8 +19,8 @@ from pathlib import Path
 from django.conf import settings
 from django.contrib import messages
 from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
-from django.db.models import Count, Avg, Min, Max, Q
-from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
+from django.db.models import Count, Avg, Min, Max, Prefetch, Q
+from django.http import Http404, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.views import View
@@ -36,6 +36,7 @@ from .models import (
     ExperimentDatapoint,
     CommonProperties,
     CompositionSpecies,
+    DatasetReferenceAuthor,
     IgnitionDelayDatapoint,
     RCMData,
     SpeciationMeasurementDatapoint,
@@ -44,6 +45,8 @@ from .models import (
     Submission,
 )
 from .filters import DatasetFilter, DatapointFilter
+from . import previews, references
+from database.services.literature_search import normalize_doi
 from .speciation import (
     profile_chart_data,
     profile_uncertainty_block,
@@ -241,7 +244,11 @@ class DatasetListView(FilterView):
         return (
             ExperimentDataset.objects
             .select_related("apparatus")
-            .prefetch_related("file_authors", "reference_authors")
+            # The first authors of each row, in one query for the page
+            .prefetch_related(Prefetch(
+                "datasetreferenceauthor_set",
+                queryset=DatasetReferenceAuthor.objects.select_related("author").order_by("position", "id"),
+            ))
             .annotate(datapoint_count=Count("datapoints", distinct=True))
             .order_by("-reference_year", "chemked_file_path")
         )
@@ -251,6 +258,15 @@ class DatasetListView(FilterView):
         if self.request.headers.get("X-Requested-With") == "XMLHttpRequest":
             return ["chemked_database/partials/dataset_table.html"]
         return [self.template_name]
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        # The reference authors and publication page of each row, from the prefetched authors
+        for dataset in context["datasets"]:
+            dataset.reference_names = [link.author.name for link in dataset.datasetreferenceauthor_set.all()]
+            dataset.publication = references.publication_of(dataset, dataset.reference_names)
+        context["query"] = self.request.GET.get("q", "").strip()
+        return context
 
 
 class DatasetDetailView(DetailView):
@@ -359,7 +375,136 @@ class DatasetDetailView(DetailView):
             composition__isnull=False
         ).exists()
 
+        # The page of the publication, with the other datasets from it
+        publication = references.publication_of(dataset)
+        context["publication"] = publication
+        context["publication_count"] = publication_datasets(publication).count()
+
         return context
+
+
+def publication_datasets(publication):
+    """The datasets of a Publication: those with its DOI, or the citation datasets it was grouped from."""
+    if publication.doi:
+        return references.datasets_of_doi(publication.doi)
+    return references.datasets_of_citation(publication.year, publication.slug) or ExperimentDataset.objects.none()
+
+
+class DatasetPreviewView(DetailView):
+    """What a dataset contains, for the preview panel of the list and search pages: apparatus,
+    conditions, mixture, reference and the start of its ChemKED YAML. A request from the panel
+    (X-Requested-With) gets the panel's HTML alone; a link opened in a tab gets a page."""
+    model = ExperimentDataset
+    context_object_name = "dataset"
+
+    def get_queryset(self):
+        # The mixture and its thermo are read once, for the panel and the YAML
+        return ExperimentDataset.objects.select_related(
+            "apparatus", "common_properties", "common_properties__composition",
+        ).prefetch_related("common_properties__composition__species__thermo_data")
+
+    def get_template_names(self):
+        if self.request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            return ["chemked_database/partials/dataset_preview.html"]
+        return ["chemked_database/dataset_preview_page.html"]
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        dataset = self.object
+        context["conditions"] = previews.conditions(dataset)
+        context["ignition_delays"] = previews.ignition_delays(dataset)
+        common = getattr(dataset, "common_properties", None)
+        context["mixture"] = list(common.composition.species.all()) if common and common.composition else []
+        context["authors"] = [author.name for author in dataset.ordered_reference_authors()]
+        context["publication"] = references.publication_of(dataset, authors=context["authors"])
+        context["yaml"] = previews.yaml_excerpt(dataset, context["conditions"]["count"])
+        return context
+
+
+class PublicationListView(TemplateView):
+    """The publications that the experimental datasets come from, newest first, with a search
+    by author, DOI, journal or year."""
+    template_name = "chemked_database/publication_list.html"
+    paginate_by = 25
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        query = self.request.GET.get("q", "").strip()
+        datasets = references.filter_datasets(ExperimentDataset.objects.all(), q=query)
+        publications = references.group_publications(datasets)
+        page = Paginator(publications, self.paginate_by).get_page(self.request.GET.get("page"))
+        references.fill_authors(page.object_list)
+        context.update({
+            "query": query,
+            "page_obj": page,
+            "publications": page.object_list,
+            "dataset_total": sum(len(p.dataset_ids) for p in publications),
+        })
+        return context
+
+
+class PublicationDetailView(TemplateView):
+    """One publication of experiments and its datasets: keyed on the DOI of the reference, or on
+    the year and citation of a reference with no DOI. A kinetic-model source with the same DOI
+    links here, and this page links to it."""
+    template_name = "chemked_database/publication_detail.html"
+
+    def get_datasets(self):
+        doi = self.kwargs.get("doi")
+        if doi is not None:
+            self.doi = normalize_doi(doi)
+            if not self.doi:
+                raise Http404("Not a DOI")
+            if self.doi != doi:
+                # One address for each publication: the bare DOI in lower case
+                self.redirect_to = reverse("chemked_database:publication-doi", kwargs={"doi": self.doi})
+            return references.datasets_of_doi(self.doi)
+        self.doi = ""
+        return references.datasets_of_citation(self.kwargs["year"], self.kwargs["slug"])
+
+    def get(self, request, *args, **kwargs):
+        self.redirect_to = None
+        datasets = self.get_datasets()
+        if self.redirect_to:
+            return redirect(self.redirect_to, permanent=True)
+        if datasets is None or not datasets.exists():
+            raise Http404("No dataset comes from this publication")
+        self.datasets = datasets
+        return super().get(request, *args, **kwargs)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        datasets = (self.datasets.select_related("apparatus")
+                    .annotate(datapoint_count=Count("datapoints", distinct=True))
+                    .order_by("chemked_file_path"))
+        rows = list(datasets)
+        first = min(rows, key=lambda dataset: dataset.pk)
+        publication = references.publication_of(first)
+        publication.dataset_ids = [dataset.pk for dataset in rows]
+        for dataset in rows:
+            if dataset.experiment_type not in publication.experiment_types:
+                publication.experiment_types.append(dataset.experiment_type)
+        sources = references.sources_of(publication.doi, self.datasets)
+        context.update({
+            "publication": publication,
+            "datasets": rows,
+            "datapoint_total": sum(dataset.datapoint_count for dataset in rows),
+            "ranges": references.condition_ranges(self.datasets),
+            "sources": previews_sources(sources),
+            "apparatus": sorted({str(dataset.apparatus) for dataset in rows if dataset.apparatus}),
+            "detail": next((d.reference_detail for d in rows if d.reference_detail
+                            and not d.reference_detail.lower().startswith("converted from")), ""),
+        })
+        return context
+
+
+def previews_sources(sources):
+    """The kinetic-model sources of a publication with their models, for the publication page."""
+    from database.services.previews import with_counts
+    from database.models import KineticModel
+
+    return list(sources.prefetch_related(
+        Prefetch("kineticmodel_set", queryset=with_counts(KineticModel.objects.order_by("model_name")))))
 
 
 class DatapointDetailView(DetailView):
@@ -2312,6 +2457,13 @@ class DatasetExportView(View):
         'apparatus', 'comments', 'common-properties', 'datapoints',
     )
 
+    def chemked_yaml(self, dataset, datapoints=None):
+        """The dataset as ChemKED YAML, with the datapoints in *datapoints* only when given (a preview)."""
+        chemked_dict = self._dataset_to_chemked_dict(dataset, datapoints=datapoints)
+        ordered = {key: chemked_dict[key] for key in self.CHEMKED_KEY_ORDER if key in chemked_dict}
+        ordered.update(chemked_dict)
+        return format_chemked_yaml(ordered)
+
     def _export_yaml(self, dataset):
         """Export dataset to ChemKED YAML format.
 
@@ -2321,10 +2473,7 @@ class DatasetExportView(View):
         composition) is still exported rather than failing.
         """
         try:
-            chemked_dict = self._dataset_to_chemked_dict(dataset)
-            ordered = {key: chemked_dict[key] for key in self.CHEMKED_KEY_ORDER if key in chemked_dict}
-            ordered.update(chemked_dict)
-            yaml_content = format_chemked_yaml(ordered)
+            yaml_content = self.chemked_yaml(dataset)
 
             filename = Path(dataset.chemked_file_path).stem + '.yaml'
             response = HttpResponse(yaml_content, content_type='application/x-yaml')
@@ -2422,8 +2571,10 @@ class DatasetExportView(View):
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response
     
-    def _dataset_to_chemked_dict(self, dataset):
-        """Convert database dataset to ChemKED dictionary."""
+    def _dataset_to_chemked_dict(self, dataset, datapoints=None):
+        """Convert database dataset to ChemKED dictionary; *datapoints*, when given, are the only
+        datapoints written, in their order."""
+        chosen_datapoints = datapoints
         def _authors(rows):
             """ChemKED authors (a name and an optional ORCID), in the order of the file."""
             return [
@@ -2539,9 +2690,12 @@ class DatasetExportView(View):
         # A speciation measurement keeps species profiles. Its datapoints are written in file
         # order: a temperature sweep has no datapoint temperature to sort by.
         speciation = dataset.experiment_type == ExperimentType.SPECIATION_MEASUREMENT
-        all_datapoints = list(dataset.datapoints.all())
-        if speciation:
-            all_datapoints.sort(key=lambda dp: dp.pk)
+        if chosen_datapoints is not None:
+            all_datapoints = list(chosen_datapoints)
+        else:
+            all_datapoints = list(dataset.datapoints.all())
+            if speciation:
+                all_datapoints.sort(key=lambda dp: dp.pk)
 
         for dp in all_datapoints:
             dp_dict = {}

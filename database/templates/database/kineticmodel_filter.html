@@ -34,20 +34,32 @@
     <!-- Models catalogue (Figma 161:6179) -->
     <section class="app-panel km-list__catalogue" aria-labelledby="km-list-summary">
         <form class="km-list__search" method="get" action="{% url 'kinetic-model-list' %}" role="search">
-            <div class="km-list__search-field">
-                <img class="app-icon" src="{% static 'database/images/icons/search.svg' %}" alt="" width="18" height="18">
-                <label class="visually-hidden" for="km-query">Search kinetic models</label>
-                <input id="km-query" type="search" name="q" value="{{ query }}" placeholder="Search kinetic models by name or PrIMe ID…" autocapitalize="none" spellcheck="false">
+            <div class="km-list__search-row">
+                <div class="km-list__search-field">
+                    <img class="app-icon" src="{% static 'database/images/icons/search.svg' %}" alt="" width="18" height="18">
+                    <label class="visually-hidden" for="km-query">Search kinetic models</label>
+                    <input id="km-query" type="search" name="q" value="{{ query }}" placeholder="Model name, author, DOI, publication or year…" autocapitalize="none" spellcheck="false" aria-describedby="km-query-help">
+                </div>
+                <button class="app-btn" type="submit">Search</button>
+                {% if searching %}<a class="km-list__clear" href="{% url 'kinetic-model-list' %}">Clear search</a>{% endif %}
             </div>
-            <button class="app-btn" type="submit">Search</button>
-            {% if query %}<a class="km-list__clear" href="{% url 'kinetic-model-list' %}">Clear search</a>{% endif %}
+            <p class="km-list__help" id="km-query-help">An author can be “Burke”, “S. M. Burke” or “Burke, S.”; a DOI can be bare or a doi.org link.</p>
+            <details class="km-list__fields"{% if fields.author or fields.doi or fields.publication or fields.year %} open{% endif %}>
+                <summary>Search by field</summary>
+                <div class="km-list__field-grid">
+                    <label class="km-list__field"><span>Author</span><input type="text" name="author" value="{{ fields.author }}" placeholder="Burke, S. M." autocapitalize="none" spellcheck="false"></label>
+                    <label class="km-list__field"><span>DOI</span><input type="text" name="doi" value="{{ fields.doi }}" placeholder="10.1016/… or https://doi.org/…" autocapitalize="none" spellcheck="false"></label>
+                    <label class="km-list__field"><span>Publication title or journal</span><input type="text" name="publication" value="{{ fields.publication }}" placeholder="Combustion and Flame"></label>
+                    <label class="km-list__field km-list__field--short"><span>Year</span><input type="text" name="year" value="{{ fields.year }}" inputmode="numeric" pattern="[0-9]{4}" placeholder="2015"></label>
+                </div>
+            </details>
         </form>
         <div class="km-list__toolbar">
             <p class="km-list__summary" id="km-list-summary">
                 {% if page_obj.paginator.count %}
-                Showing <strong>{{ page_obj.start_index }}–{{ page_obj.end_index }}</strong> of {{ page_obj.paginator.count }} {% if page_obj.paginator.count == 1 %}model{% else %}models{% endif %}{% if query %} matching “{{ query }}”{% endif %}
-                {% elif query %}
-                No model name or PrIMe ID matches “{{ query }}”
+                Showing <strong>{{ page_obj.start_index }}–{{ page_obj.end_index }}</strong> of {{ page_obj.paginator.count }} {% if page_obj.paginator.count == 1 %}model{% else %}models{% endif %}{% if query %} matching “{{ query }}”{% if query_is_doi %} as a DOI{% endif %}{% endif %}{% for key, value in fields.items %}{% if value %} · {{ key }} “{{ value }}”{% endif %}{% endfor %}
+                {% elif searching %}
+                No model matches {% if query %}“{{ query }}” by name, PrIMe ID, author, DOI or publication{% else %}the fields given{% endif %}
                 {% else %}
                 No models yet
                 {% endif %}
@@ -68,6 +80,7 @@
                         <th scope="col" class="is-end">Species</th>
                         <th scope="col" class="is-end">Kinetics</th>
                         <th scope="col" class="km-list__source">Source</th>
+                        <th scope="col" class="km-list__preview"><span class="visually-hidden">Preview</span></th>
                         <th scope="col" class="km-list__open"><span class="visually-hidden">Open</span></th>
                     </tr>
                 </thead>
@@ -76,35 +89,39 @@
                     <tr class="clickable-row" data-href="{% url 'kinetic-model-detail' model.pk %}">
                         <td class="is-mono is-muted">{{ model.pk }}</td>
                         <td class="km-list__name"><a href="{% url 'kinetic-model-detail' model.pk %}">{{ model.model_name }}</a></td>
-                        <td class="is-number">{{ model.species.count|default:"—" }}</td>
-                        <td class="is-number">{{ model.kinetics.count|default:"—" }}</td>
+                        <td class="is-number">{{ model.species_count|default:"—" }}</td>
+                        <td class="is-number">{{ model.reaction_count|default:"—" }}</td>
                         <td class="km-list__source">
                             {% if model.source %}
                             <a class="km-list__ellipsis" href="{% url 'source-detail' model.source.pk %}" title="{{ model.source.source_title|striptags }}">{% if model.source.source_title %}{{ model.source.source_title|titlecase }}{% else %}Untitled source{% endif %}</a>
+                            {% with authorships=model.source.authorship_set.all %}
+                            {% if authorships or model.source.publication_year or model.source.journal_name %}
+                            <span class="km-list__cite km-list__ellipsis">{% if authorships %}{{ authorships.0.author.lastname }}{% if authorships|length > 2 %} et al.{% elif authorships|length == 2 %} and {{ authorships.1.author.lastname }}{% endif %}{% endif %}{% if model.source.journal_name %}{% if authorships %} · {% endif %}{{ model.source.journal_name }}{% endif %}{% if model.source.publication_year %}{% if authorships or model.source.journal_name %} · {% endif %}{{ model.source.publication_year }}{% endif %}</span>
+                            {% endif %}
+                            {% endwith %}
                             {% else %}<span class="is-muted">—</span>{% endif %}
                         </td>
+                        <td class="km-list__preview"><a class="pv-trigger" href="{% url 'kinetic-model-preview' model.pk %}" data-preview-url="{% url 'kinetic-model-preview' model.pk %}" data-preview-title="{{ model.model_name }}" data-preview-kicker="Kinetic model {{ model.pk }}" data-preview-open="{% url 'kinetic-model-detail' model.pk %}" aria-controls="preview-drawer" aria-expanded="false" aria-label="Preview {{ model.model_name }}"><i class="bi bi-eye" aria-hidden="true"></i>Preview</a></td>
                         <td class="km-list__open"><img class="app-icon" src="{% static 'database/images/icons/arrow-right-111827-24.svg' %}" alt="" width="16" height="16"></td>
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="6" class="km-empty">No kinetic models found.</td>
+                        <td colspan="7" class="km-empty">No kinetic models found.</td>
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
 
-        {% if query %}
-        {% include "database/kineticmodel_pager.html" with page=page_obj param="page" label="Model pages" other="q" other_value=query %}
-        {% else %}
-        {% include "database/kineticmodel_pager.html" with page=page_obj param="page" label="Model pages" %}
-        {% endif %}
+        {% include "database/kineticmodel_pager.html" with page=page_obj param="page" label="Model pages" params=search_params %}
     </section>
+    {% include "partials/preview_drawer.html" %}
 </div>
 {% endblock %}
 
 {% block extra_css %}
 {% include "database/kineticmodel_styles.html" %}
+<link rel="stylesheet" href="{% static 'database/css/preview.css' %}">
 <style>
 .km-list__heading {
     display: grid;
@@ -112,11 +129,72 @@
 }
 
 .km-list__search {
+    display: grid;
+    gap: 8px;
+    padding: 18px 20px 0;
+}
+
+.km-list__search-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px 12px;
-    padding: 18px 20px 0;
+}
+
+.km-list__help {
+    margin: 0;
+    font-size: 12px;
+    color: var(--color-gray-500);
+}
+
+.km-list__fields summary {
+    width: max-content;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--color-primary);
+    cursor: pointer;
+}
+
+.km-list__field-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 10px 12px;
+    max-width: 860px;
+    padding-top: 10px;
+}
+
+.km-list__field {
+    display: grid;
+    gap: 4px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--color-gray-600);
+}
+
+.km-list__field input {
+    height: 34px;
+    padding: 0 10px;
+    border: 1px solid var(--color-gray-300);
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--color-gray-900);
+}
+
+.km-list__field input:focus {
+    outline: none;
+    border-color: var(--color-primary-light);
+    box-shadow: 0 0 0 3px rgba(206, 72, 1, 0.15);
+}
+
+.km-list__cite {
+    font-size: 11px;
+    color: var(--color-gray-500);
+}
+
+.km-list__preview {
+    width: 92px;
+    text-align: right;
 }
 
 .km-list__search-field {
@@ -247,6 +325,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{% static 'database/js/preview.js' %}"></script>
 <script>
 document.querySelectorAll('.km-list .clickable-row').forEach(row => {
     row.addEventListener('click', function(event) {

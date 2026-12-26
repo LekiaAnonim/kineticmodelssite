@@ -140,7 +140,7 @@ class KineticModelViewSet(PermissionsViewSet):
 class SourceViewSet(PermissionsViewSet):
     queryset = models.Source.objects.all()
     serializer_class = serializers.SourceSerializer
-    filterset_fields = ["prime_id", "publication_year", "journal_name"]
+    filterset_class = filters.SourceFilter
     search_fields = ["doi", "source_title", "journal_name", "prime_id"]
     ordering_fields = ["publication_year", "prime_id"]
 
