@@ -1,0 +1,33 @@
+{% comment %}
+Page links of an importer list, in the style of the kinetic model pages' pager (Figma 161:6436).
+Pass page (a Page) and label; optionally param (its query name, default page), querystring (the
+other query parameters of the page, already URL-encoded, kept in every link so a search, a filter or
+the place in another list stays) and anchor (a #fragment).
+{% endcomment %}
+{% with name=param|default:"page" %}{% if page.has_other_pages %}
+<nav class="im-pager" aria-label="{{ label }}">
+    <span>{{ page.paginator.per_page }} per page</span>
+    <div class="im-pager__pages">
+        {% if page.has_previous %}
+        <a class="im-pager__step" href="?{% if querystring %}{{ querystring }}&amp;{% endif %}{{ name }}={{ page.previous_page_number }}{{ anchor }}">← Previous</a>
+        {% else %}
+        <span class="im-pager__step is-disabled">← Previous</span>
+        {% endif %}
+        {% for n in page.paginator.page_range %}
+            {% if n == page.number %}
+            <span class="im-pager__page is-current" aria-current="page">{{ n }}</span>
+            {% elif n == 1 or n == page.paginator.num_pages or n >= page.number|add:"-2" and n <= page.number|add:"2" %}
+            <a class="im-pager__page" href="?{% if querystring %}{{ querystring }}&amp;{% endif %}{{ name }}={{ n }}{{ anchor }}">{{ n }}</a>
+            {% elif n == page.number|add:"-3" or n == page.number|add:"3" %}
+            <span class="im-pager__page" aria-hidden="true">…</span>
+            {% endif %}
+        {% endfor %}
+        {% if page.has_next %}
+        <a class="im-pager__step" href="?{% if querystring %}{{ querystring }}&amp;{% endif %}{{ name }}={{ page.next_page_number }}{{ anchor }}">Next →</a>
+        {% else %}
+        <span class="im-pager__step is-disabled">Next →</span>
+        {% endif %}
+    </div>
+    <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+</nav>
+{% endif %}{% endwith %}

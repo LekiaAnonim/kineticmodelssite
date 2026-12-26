@@ -7,25 +7,47 @@ Provides web interface for managing import jobs on the cluster.
 from django.shortcuts import render, redirect, get_object_or_404
 from kms.access import actor_name, site_login_required, superuser_required, write_login_required
 from django.contrib import messages
+from django.core.paginator import Paginator
 from django.http import FileResponse, Http404, JsonResponse, HttpResponse
 from django.views.decorators.http import require_http_methods
 from django.utils import timezone
-from django.db.models import Case, Count, When, Value, IntegerField, OuterRef, Q, Subquery
+from django.utils.http import urlencode
+from django.db.models import Case, Count, When, Value, IntegerField, OuterRef, Prefetch, Q, Subquery
 import json
 import logging
 import os
+import re
+import socket
 from django.conf import settings
 
-from .models import ClusterJob, DraftStatus, ImportJobConfig, JobLog, ImportJobStatus, ModelReload, VotingReaction
+from .models import (CandidateSpecies, ClusterJob, DraftStatus, ImportJobConfig, JobLog, ImportJobStatus,
+                     ModelReload, Species, ThermoMatch, Vote, VotingReaction)
 from .manager_factory import get_job_manager
 from .logger import dashboard_logger, setup_dashboard_logging
-from .importer_files import apply_progress
+from .importer_files import apply_progress, read_importer_state
 from .job_logs import LOGS, log_path, read_log
 from .job_paths import is_model_folder, job_folder, jobs_on_this_machine, model_folder_names
 from . import drafts, editor, github, species_sync
 
 # Jobs whose importer is up, so its page can be opened and its progress changes
 LIVE_STATUSES = [ImportJobStatus.RUNNING, ImportJobStatus.AWAITING_INPUT]
+# Jobs whose status can be out of date until the job manager looks at their importer again
+ACTIVE_STATUSES = LIVE_STATUSES + [ImportJobStatus.PENDING]
+
+# The species list of a job page shows this many species at a time. All of them at once (500 to
+# 2,000 species, each with its candidates and votes) made pages of 3 to 11 MB that the browser hung on.
+SPECIES_PER_PAGE = 50
+# The search of the species list looks in these fields
+SPECIES_SEARCH_FIELDS = ['chemkin_label', 'formula', 'smiles', 'rmg_label']
+# The Species identifications list of a job page (its confirmed species) shows this many at a time
+IDENTIFIED_PER_PAGE = 100
+# The query parameters of a job page's two lists: the search and status filter of the species
+# list, and the page of each list. A page link keeps the others, so neither list loses its place.
+JOB_LIST_PARAMS = ('q', 'status', 'page', 'identified_page')
+
+# A page of an importer that the Importer links to, e.g. copied.html (nginx serves it at
+# /importer/<port>/<page>). Anything else is left out, so the link cannot point to another site.
+IMPORTER_PAGE_NAME = re.compile(r'[A-Za-z0-9_-]+\.(?:html|json)')
 
 # Set up dashboard logging - this forwards Python logging to dashboard_logger
 logger = setup_dashboard_logging('importer_dashboard', 'dashboard')
@@ -162,6 +184,48 @@ def dashboard_index(request):
     return render(request, 'importer_dashboard/index.html', context)
 
 
+def _species_page(request, job):
+    """
+    The page of the job's species list that the request asks for (?page=), after its search (?q=,
+    in the label, formula, SMILES and RMG label) and status filter (?status=), in the list's order
+    (by Chemkin label). Returns the Page and a dict for the template: the search, the status, and
+    the number of species of each status. Only the species of the page are read with their
+    candidates and votes, a fixed number of queries for any number of species.
+    """
+    query = request.GET.get('q', '').strip()
+    status = request.GET.get('status', '')
+    if status not in dict(Species.IDENTIFICATION_STATUS):
+        status = ''
+    counts = dict(job.species.order_by().values_list('identification_status').annotate(n=Count('id')))
+
+    species = job.species.all()
+    if query:
+        match = Q()
+        for field in SPECIES_SEARCH_FIELDS:
+            match |= Q(**{f'{field}__icontains': query})
+        species = species.filter(match)
+    if status:
+        species = species.filter(identification_status=status)
+    species = species.select_related('identified_by').prefetch_related(
+        'candidates',
+        Prefetch('votes', queryset=Vote.objects.select_related('candidate')),
+        'vote_candidates__voting_reactions',
+        Prefetch('thermo_matches', queryset=ThermoMatch.objects.select_related('candidate')),
+    )
+    page = Paginator(species, SPECIES_PER_PAGE).get_page(request.GET.get('page'))
+    return page, {
+        'query': query,
+        'status': status,
+        'statuses': [(value, label, counts.get(value, 0)) for value, label in Species.IDENTIFICATION_STATUS],
+        'counts': counts,
+    }
+
+
+def _list_query(request, without):
+    """The request's job page list parameters (JOB_LIST_PARAMS) except `without`, URL-encoded for page links."""
+    return urlencode([(key, request.GET[key]) for key in JOB_LIST_PARAMS if key != without and request.GET.get(key)])
+
+
 @site_login_required
 def job_detail(request, job_id):
     """
@@ -170,35 +234,29 @@ def job_detail(request, job_id):
     job = get_object_or_404(ClusterJob, id=job_id)
     config = job.config or ImportJobConfig.objects.filter(is_default=True).first()
 
-    # Get all species with their related data (prefetch for efficiency)
-    species_list = job.species.prefetch_related(
-        'votes',
-        'votes__candidate',
-        'vote_candidates',
-        'vote_candidates__voting_reactions',
-        'thermo_matches',
-        'thermo_matches__candidate',
-        'candidates',
-    ).select_related(
-        'chemkin_thermo',
-        'identified_by',
-    ).all()
+    # The species list, a page at a time, with its search and status filter (species_page), and
+    # the confirmed species, also a page at a time
+    species_page, species_filters = _species_page(request, job)
+    species_filters['querystring'] = _list_query(request, 'page')
+    identified_page = Paginator(
+        job.species.filter(identification_status='confirmed').select_related('identified_by')
+        .order_by('-confirmed_at', 'chemkin_label'),
+        IDENTIFIED_PER_PAGE,
+    ).get_page(request.GET.get('identified_page'))
 
     # Get other related data
     species_identifications = job.species_identifications.select_related('identified_by').all()
-    identified_species_list = job.species.filter(
-        identification_status='confirmed'
-    ).select_related('identified_by').order_by('-confirmed_at', 'chemkin_label')
     blocked_matches = job.blocked_matches.select_related('blocked_by').all()
 
-    # Calculate summary statistics
+    # Summary counts, each one query over all the job's species (not only the page shown)
+    by_status = species_filters['counts']
     stats = {
-        'total_species': species_list.count(),
-        'identified_species': species_list.filter(identification_status='confirmed').count(),
-        'processed_species': species_list.filter(identification_status='processed').count(),
-        'unidentified_species': species_list.filter(identification_status='unidentified').count(),
+        'total_species': sum(by_status.values()),
+        'identified_species': by_status.get('confirmed', 0),
+        'processed_species': by_status.get('processed', 0),
+        'unidentified_species': by_status.get('unidentified', 0),
         'total_votes': VotingReaction.objects.filter(candidate__species__job=job).count(),
-        'total_candidates': sum(s.candidates.count() for s in species_list),
+        'total_candidates': CandidateSpecies.objects.filter(species__job=job).count(),
         'blocked_matches': blocked_matches.count(),
     }
 
@@ -432,15 +490,127 @@ def job_detail(request, job_id):
         'recent_logs': recent_logs,
         'page_title': f'Job: {job.name}',
         'progress_status': progress_status,
-        'species_list': species_list,
+        'species_page': species_page,
+        'species_filters': species_filters,
         'species_identifications': species_identifications,
-        'identified_species_list': identified_species_list,
+        'identified_page': identified_page,
+        'identified_querystring': _list_query(request, 'identified_page'),
         'blocked_matches': blocked_matches,
         'stats': stats,
         'copied_proposals': copied_proposals,
     }
     
     return render(request, 'importer_dashboard/job_detail.html', context)
+
+
+def importer_listening(port, timeout=0.5):
+    """True if something on this server accepts connections on `port`, as a running importer's page does."""
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+# What importer_page says, by outcome: (alert type, title, text). {name} is the job's name.
+IMPORTER_PAGE_OUTCOMES = {
+    'complete': ('success', 'Identification is complete',
+                 'The importer of {name} has finished identifying species, so it has closed its page.'),
+    'background': ('info', 'Identification is still running in the background',
+                   'The importer of {name} is running, but its page is not open now. The importer '
+                   'opens the page after it has read the mechanism, and closes it when identification '
+                   'is complete. This page checks again every 10 seconds.'),
+    'unanswered': ('warning', 'The importer page did not answer',
+                   'The importer of {name} is running, but its page did not answer in time. The importer '
+                   'can be busy for a few minutes after a confirmation. Open its page again in a minute.'),
+    'pending': ('info', 'The import job is waiting in the queue',
+                'The importer of {name} has not started yet. It opens its page when a worker starts it. '
+                'This page checks again every 10 seconds.'),
+    'failed': ('danger', 'Identification stopped with an error',
+               'The importer of {name} stopped before identification was complete. The error log tells why.'),
+    'cancelled': ('warning', 'The import job was stopped',
+                  'Someone stopped the import job of {name} before identification was complete.'),
+    'not_running': ('info', 'The importer is not running',
+                    'The importer of {name} is not running, so it has no page. Start the job on its page '
+                    'to identify more species.'),
+}
+
+
+@site_login_required
+def importer_page(request, port):
+    """
+    The way to the page of the importer on `port`, which nginx serves at /importer/<port>/ while
+    the job's importChemkin.py runs.
+
+    importChemkin.py stops its web server when identification finishes (it calls
+    cherrypy.engine.exit() when main() returns, and then exits), and nginx then answers every
+    request for that port with 502 Bad Gateway. So the Importer links here instead of to the port:
+    a running importer is opened (a redirect), and an importer that has closed its page gets a
+    page of this site that tells how identification ended, or that it still runs in the
+    background, with a link back to the job. nginx sends its 502, 503 and 504 answers for
+    /importer/<port>/ here too, with ?ended=1 (nginx/importer.conf). Then this view never
+    redirects back to the importer, so a page that keeps failing cannot make a loop.
+
+    ?page= opens a page of the importer other than its index, e.g. copied.html.
+    """
+    page = request.GET.get('page', '')
+    page = page if IMPORTER_PAGE_NAME.fullmatch(page) else ''
+    importer_url = f'/importer/{port}/{page}'
+    ended = bool(request.GET.get('ended'))
+    job = ClusterJob.objects.filter(port=port).select_related('config', 'draft').order_by('-updated_at').first()
+    if job is None:
+        return render(request, 'importer_dashboard/importer_page.html', {'port': port}, status=404)
+
+    if not jobs_on_this_machine():
+        # The importer runs on a cluster node, so this server cannot see it
+        if not ended:
+            return redirect(importer_url)
+        listening = None
+    else:
+        if job.status in ACTIVE_STATUSES:
+            # The status can be out of date: the importer may have ended since the last refresh
+            try:
+                get_job_manager(config=job.config).update_running_jobs_status()
+                job.refresh_from_db()
+            except Exception as e:
+                logger.warning(f"Could not refresh job statuses for the importer page of port {port}: {e}")
+        listening = importer_listening(port)
+        if job.status in LIVE_STATUSES and listening and not ended:
+            return redirect(importer_url)
+
+    if job.status == ImportJobStatus.COMPLETED:
+        outcome = 'complete'
+    elif job.status in LIVE_STATUSES:
+        # A run clears importer_state.json when it starts, so a 'finished' here is this run's: the
+        # importer has finished and is closing, before the job manager has seen it exit
+        state = read_importer_state(job_folder(job)).get('state') if jobs_on_this_machine() else None
+        if state == 'finished':
+            outcome = 'complete'
+        elif listening is False:
+            outcome = 'background'
+        else:
+            outcome = 'unanswered'  # on a cluster node (listening None) this server cannot tell more
+    elif job.status == ImportJobStatus.PENDING:
+        outcome = 'pending'
+    elif job.status == ImportJobStatus.FAILED:
+        outcome = 'failed'
+    elif job.status == ImportJobStatus.CANCELLED:
+        outcome = 'cancelled'
+    else:
+        outcome = 'not_running'
+    alert, title, text = IMPORTER_PAGE_OUTCOMES[outcome]
+    return render(request, 'importer_dashboard/importer_page.html', {
+        'port': port,
+        'job': job,
+        'outcome': outcome,
+        'alert': alert,
+        'title': title,
+        'text': text.format(name=job.name),
+        'importer_url': importer_url if outcome == 'unanswered' else None,
+        # Checked again without ?ended, so the importer page opens by itself once it is up
+        'recheck_url': (request.path + (f'?{urlencode({"page": page})}' if page else '')
+                        if outcome in ('background', 'pending') else None),
+    })
 
 
 # --------------------------------------------------------------------------------------

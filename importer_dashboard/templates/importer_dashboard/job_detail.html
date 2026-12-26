@@ -90,20 +90,47 @@
         </div>
         <div class="im-results__grid">
 
-            <section class="app-panel im-result{% if not species_list %} is-empty{% endif %}" aria-labelledby="im-species-title">
+            <section class="app-panel im-result{% if not stats.total_species %} is-empty{% endif %}" aria-labelledby="im-species-title">
                 <div class="im-result__head">
                     <h3 class="app-panel__title" id="im-species-title">{% include "importer_dashboard/im_icon.html" with icon="flask" size=18 %}Species</h3>
-                    <span class="im-chip im-chip--count">{{ species_list.count|default:0 }}</span>
-                    {% if species_list %}
+                    <span class="im-chip im-chip--count">{{ stats.total_species }}</span>
+                    {% if stats.total_species %}
                     <button class="im-collapse" type="button" data-bs-toggle="collapse" data-bs-target="#speciesSection" aria-expanded="true" aria-controls="speciesSection">
                         <span class="im-collapse__hide">Hide</span><span class="im-collapse__show">Show</span>{% include "importer_dashboard/im_icon.html" with icon="chevron-down" size=14 %}
                     </button>
                     {% endif %}
                 </div>
-                {% if species_list %}
+                {% if stats.total_species %}
                 <div class="collapse show" id="speciesSection">
+                    {# Searched and filtered on the server, a page at a time (views._species_page) #}
+                    <form class="im-species-tools" method="get" action="{{ request.path }}#im-species-title" role="search" aria-label="Species">
+                        <div class="im-species-tools__search">
+                            <label class="visually-hidden" for="species-search">Search species</label>
+                            {% include "importer_dashboard/im_icon.html" with icon="search" size=16 %}
+                            <input type="search" id="species-search" name="q" value="{{ species_filters.query }}" placeholder="Search by label, formula, SMILES or RMG label" autocomplete="off">
+                        </div>
+                        <label class="visually-hidden" for="species-status">Status</label>
+                        <select id="species-status" name="status" class="im-species-tools__status">
+                            <option value=""{% if not species_filters.status %} selected{% endif %}>All statuses ({{ stats.total_species }})</option>
+                            {% for value, label, count in species_filters.statuses %}
+                            <option value="{{ value }}"{% if value == species_filters.status %} selected{% endif %}>{{ label }} ({{ count }})</option>
+                            {% endfor %}
+                        </select>
+                        <button type="submit" class="im-btn im-btn--sm">Show</button>
+                        {% if species_filters.query or species_filters.status %}
+                        <a class="im-textbtn" href="{{ request.path }}#im-species-title">Clear</a>
+                        {% endif %}
+                    </form>
+                    <p class="im-species-tools__count" aria-live="polite">
+                        {% if species_page.paginator.count %}
+                        Species {{ species_page.start_index }} to {{ species_page.end_index }} of {{ species_page.paginator.count }}{% if species_filters.query or species_filters.status %} that match{% endif %}, by Chemkin label
+                        {% else %}
+                        No species match{% if species_filters.query %} “{{ species_filters.query }}”{% endif %}{% if species_filters.status %} with this status{% endif %}.
+                        {% endif %}
+                    </p>
+                    {% if species_page.object_list %}
                     <div class="im-species-list">
-                        {% for species in species_list %}
+                        {% for species in species_page %}
                         <div class="im-species">
                             <button type="button" class="im-species__head" onclick="toggleSpecies({{ species.id }})" aria-expanded="false" aria-controls="species-{{ species.id }}">
                                 <span class="im-species__info">
@@ -271,6 +298,8 @@
                         </div>
                         {% endfor %}
                     </div>
+                    {% endif %}
+                    {% include "importer_dashboard/im_pager.html" with page=species_page querystring=species_filters.querystring anchor="#im-species-title" label="Species pages" %}
                 </div>
                 {% else %}
                 {% if species_loading %}
@@ -283,17 +312,17 @@
                 {% endif %}
             </section>
 
-            <section class="app-panel im-result{% if not identified_species_list %} is-empty{% endif %}" aria-labelledby="im-identified-title">
+            <section class="app-panel im-result{% if not identified_page.paginator.count %} is-empty{% endif %}" aria-labelledby="im-identified-title">
                 <div class="im-result__head">
                     <h3 class="app-panel__title" id="im-identified-title">{% include "importer_dashboard/im_icon.html" with icon="check-circle" size=18 %}Species identifications</h3>
-                    <span class="im-chip im-chip--count">{{ identified_species_list.count|default:0 }}</span>
-                    {% if identified_species_list %}
+                    <span class="im-chip im-chip--count">{{ identified_page.paginator.count }}</span>
+                    {% if identified_page.paginator.count %}
                     <button class="im-collapse" type="button" data-bs-toggle="collapse" data-bs-target="#identifiedSection" aria-expanded="true" aria-controls="identifiedSection">
                         <span class="im-collapse__hide">Hide</span><span class="im-collapse__show">Show</span>{% include "importer_dashboard/im_icon.html" with icon="chevron-down" size=14 %}
                     </button>
                     {% endif %}
                 </div>
-                {% if identified_species_list %}
+                {% if identified_page.paginator.count %}
                 <div class="collapse show" id="identifiedSection">
                     <div class="im-table-wrap" tabindex="0" role="region" aria-label="Species identifications">
                         <table class="im-table im-wide">
@@ -309,7 +338,7 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                {% for species in identified_species_list %}
+                                {% for species in identified_page %}
                                 <tr>
                                     <td><strong>{{ species.chemkin_label }}</strong></td>
                                     <td><code>{{ species.smiles }}</code></td>
@@ -323,6 +352,7 @@
                             </tbody>
                         </table>
                     </div>
+                    {% include "importer_dashboard/im_pager.html" with page=identified_page param="identified_page" querystring=identified_querystring anchor="#im-identified-title" label="Species identification pages" %}
                 </div>
                 {% else %}
                 <p class="im-result__empty">No species identifications recorded yet.</p>
@@ -535,6 +565,122 @@
 
 .im-small {
     font-size: 12px;
+}
+
+/* Search and status filter of the species list */
+.im-species-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 16px 16px 0;
+}
+
+.im-species-tools__search {
+    display: flex;
+    flex: 0 1 420px;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--color-gray-300);
+    border-radius: 6px;
+    background: var(--color-white);
+    color: var(--color-gray-500);
+}
+
+.im-species-tools__search:focus-within {
+    border-color: var(--color-primary-light);
+    box-shadow: 0 0 0 3px rgba(206, 72, 1, 0.15);
+}
+
+.im-species-tools__search input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    font-size: 13px;
+    color: var(--color-gray-900);
+}
+
+.im-species-tools__search input:focus {
+    outline: none;
+}
+
+.im-species-tools__status {
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid var(--color-gray-300);
+    border-radius: 6px;
+    background: var(--color-white);
+    font-size: 13px;
+    color: var(--color-gray-900);
+}
+
+.im-species-tools__count {
+    padding: 10px 16px 0;
+    font-size: 12px;
+    color: var(--color-gray-600);
+}
+
+/* Page links of the species list, as on the kinetic model pages */
+.im-pager {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 20px;
+    padding: 0 16px 16px;
+    font-size: 12px;
+    color: var(--color-gray-600);
+}
+
+/* Under the identifications table */
+.im-table-wrap + .im-pager {
+    padding-top: 16px;
+}
+
+.im-pager__pages {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.im-pager__page {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 30px;
+    height: 30px;
+    padding: 0 4px;
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    color: var(--color-gray-600);
+    text-decoration: none;
+}
+
+.im-pager__page:hover {
+    background: var(--color-gray-50);
+    color: var(--color-primary);
+    text-decoration: none;
+}
+
+.im-pager__page.is-current {
+    background: var(--im-tint);
+    font-weight: 500;
+    color: var(--color-primary);
+}
+
+.im-pager__step {
+    padding: 0 4px;
+    color: var(--color-gray-900);
+    white-space: nowrap;
+}
+
+.im-pager__step.is-disabled {
+    color: var(--color-gray-500);
 }
 
 /* Species accordion */

@@ -32,12 +32,12 @@ carries the job actions; the log pages carry a Refresh button instead, and the F
         {% if current == "overview" %}
         {% if job.port and job.status == 'running' or job.port and job.status == 'awaiting_input' %}
         {% if copied_proposals %}
-        <a href="/importer/{{ job.port }}/copied.html" target="_blank" class="im-btn"
+        <a href="{% url 'importer_dashboard:importer_page' job.port %}?page=copied.html" target="_blank" class="im-btn"
            title="Species whose chemistry this mechanism copied from earlier imports or RMG libraries, to confirm a source at a time">
             {% include "importer_dashboard/im_icon.html" with icon="check-all" %}Confirm copied chemistry ({{ copied_proposals }})
         </a>
         {% endif %}
-        <a href="/importer/{{ job.port }}/" target="_blank" class="app-btn">
+        <a href="{% url 'importer_dashboard:importer_page' job.port %}" target="_blank" class="app-btn">
             {% include "importer_dashboard/im_icon.html" with icon="external" %}Open importer
         </a>
         {% endif %}
