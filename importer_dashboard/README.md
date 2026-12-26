@@ -201,6 +201,16 @@ If you can't connect to the cluster:
 2. Verify SSH key permissions: `chmod 600 ~/.ssh/id_rsa`
 3. Test connection manually: `ssh username@login.explorer.northeastern.edu`
 
+### 502 Bad Gateway on an importer page
+
+importChemkin.py stops its web server when identification finishes, and then exits. After that,
+nginx answers every request for its port (`/importer/<port>/`) with 502 Bad Gateway. The Importer's
+"Open importer" links go to `/importer/port/<port>/` (`views.importer_page`) instead, which opens
+a running importer and otherwise says that identification is complete, or still running in the
+background, with a link back to the job page. For the requests that go to the port directly (a
+page left open, a bookmark), nginx must send its 502 answers to that view too. The rule is in
+`nginx/importer.conf`. Put its two locations in the live site's nginx server block and reload nginx.
+
 ### SLURM Job Failures
 
 If jobs fail immediately:

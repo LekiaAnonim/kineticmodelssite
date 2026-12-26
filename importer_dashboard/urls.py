@@ -23,6 +23,8 @@ urlpatterns = [
     path('job/<int:job_id>/draft/open/', draft_views.draft_open, name='draft_open'),
     path('job/<int:job_id>/files/', draft_views.draft_files, name='draft_files'),
     path('job/<int:job_id>/files/<path:name>', draft_views.draft_file_edit, name='draft_file_edit'),
+    # A job's importer page, or what became of it once the importer has closed it
+    path('port/<int:port>/', views.importer_page, name='importer_page'),
     path('models/new/', draft_views.model_create, name='model_create'),
     path('github/connect/', draft_views.github_connect, name='github_connect'),
     path('github/callback/', draft_views.github_callback, name='github_callback'),

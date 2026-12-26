@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% load static %}
+{% comment %}
+What became of a job's importer page (views.importer_page): the importer closes its page when
+identification is complete, and nginx sends the requests for its port here. It follows the alert
+and buttons of the job page (Figma "Prometheus · Importer failed job", 182:4578).
+{% endcomment %}
+
+{% block title %}{% if job %}{{ job.name }} | {% endif %}Importer page | Prometheus{% endblock %}
+
+{% block content %}
+<div class="im-page im-ended">
+    <nav aria-label="Breadcrumb">
+        <ol class="im-crumbs">
+            <li><a href="{% url 'home' %}">Home</a></li>
+            <li><img class="app-icon" src="{% static 'database/images/icons/chevron-right-78879a-12.svg' %}" alt="" width="12" height="12"><a href="{% url 'importer_dashboard:index' %}">Import jobs</a></li>
+            {% if job %}
+            <li><img class="app-icon" src="{% static 'database/images/icons/chevron-right-78879a-12.svg' %}" alt="" width="12" height="12"><a href="{% url 'importer_dashboard:job_detail' job.id %}">Job {{ job.id }}</a></li>
+            {% endif %}
+            <li><img class="app-icon" src="{% static 'database/images/icons/chevron-right-78879a-12.svg' %}" alt="" width="12" height="12"><span aria-current="page">Importer page</span></li>
+        </ol>
+    </nav>
+
+    <header class="im-heading">
+        <div class="im-heading__intro">
+            <div class="im-heading__title">
+                <h1>{% if job %}{{ job.name }}{% else %}Importer page{% endif %}</h1>
+                {% if job %}<span class="im-status im-status--{{ job.status|lower }}">{{ job.get_status_display }}</span>{% endif %}
+            </div>
+            <p class="im-lede"><span>Importer port <span class="im-mono">{{ port }}</span></span></p>
+        </div>
+    </header>
+
+    {% if job %}
+    <div class="im-alert im-alert--{{ alert }}" role="status">
+        <span class="im-alert__icon">
+            {% if alert == 'success' %}{% include "importer_dashboard/im_icon.html" with icon="check-circle" size=26 %}{% elif alert == 'info' %}{% include "importer_dashboard/im_icon.html" with icon="info" size=26 %}{% else %}{% include "importer_dashboard/im_icon.html" with icon="alert" size=26 %}{% endif %}
+        </span>
+        <div class="im-alert__body">
+            <p class="im-alert__title">{{ title }}</p>
+            <p class="im-alert__text">{{ text }}</p>
+            {% if outcome == 'complete' and job.total_species %}
+            <p class="im-alert__text">{{ job.confirmed_species }} of {{ job.total_species }} species are confirmed.</p>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="im-ended__actions">
+        <a class="app-btn" href="{% url 'importer_dashboard:job_detail' job.id %}">{% include "importer_dashboard/im_icon.html" with icon="arrow-left" %}Back to {{ job.name }} in the Importer</a>
+        {% if importer_url %}
+        <a class="im-btn" href="{{ importer_url }}">{% include "importer_dashboard/im_icon.html" with icon="external" %}Open the importer page again</a>
+        {% endif %}
+        {% if outcome == 'failed' %}
+        <a class="im-btn" href="{% url 'importer_dashboard:job_error_log' job.id %}">{% include "importer_dashboard/im_icon.html" with icon="file" %}View error log</a>
+        {% endif %}
+        <a class="im-btn" href="{% url 'importer_dashboard:index' %}">All import jobs</a>
+    </div>
+    {% else %}
+    <div class="im-alert im-alert--warning" role="status">
+        <span class="im-alert__icon">{% include "importer_dashboard/im_icon.html" with icon="alert" size=26 %}</span>
+        <div class="im-alert__body">
+            <p class="im-alert__title">No import job uses this port</p>
+            <p class="im-alert__text">No import job has had port {{ port }}, so there is no importer page to open here.</p>
+        </div>
+    </div>
+    <div class="im-ended__actions">
+        <a class="app-btn" href="{% url 'importer_dashboard:index' %}">All import jobs</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_css %}
+{% if recheck_url %}<meta http-equiv="refresh" content="10; url={{ recheck_url }}">{% endif %}
+{% include "importer_dashboard/im_styles.html" %}
+<style>
+.im-ended__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+</style>
+{% endblock %}

@@ -129,7 +129,7 @@
                                     {% if job.host == 'Pending...' %}
                                     <li><a class="dropdown-item" href="{% url 'importer_dashboard:refresh_jobs' %}">Refresh jobs to find the host</a></li>
                                     {% elif job.host == 'localhost' or job.host == '127.0.0.1' %}
-                                    <li><a class="dropdown-item" href="#" onclick="window.open('http://' + window.location.hostname + '/importer/{{ job.port }}/', '_blank'); return false;">Open importer</a></li>
+                                    <li><a class="dropdown-item" href="{% url 'importer_dashboard:importer_page' job.port %}" target="_blank">Open importer</a></li>
                                     {% elif job.ood_url %}
                                     <li><a class="dropdown-item" href="{{ job.ood_url }}" target="_blank">Open importer</a></li>
                                     {% elif job.host %}
