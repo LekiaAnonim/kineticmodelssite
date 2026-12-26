@@ -101,6 +101,10 @@ class Authorship(models.Model):
 
     class Meta:
         ordering = ("order",)
+        constraints = [
+            # A source names each author once
+            models.UniqueConstraint(fields=["source", "author"], name="unique_authorship_source_author"),
+        ]
 
     def __str__(self):
         return (

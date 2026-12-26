@@ -237,9 +237,9 @@ class KineticModelPreview(DetailView):
         context = super().get_context_data(**kwargs)
         kinetic_model = self.object
         source = kinetic_model.source
-        # Some sources hold an authorship twice: each author is named once
+        # A source names each author once (Authorship's unique constraint)
         authorships = source.authorship_set.select_related("author").order_by("order") if source else []
-        context["authors"] = list({a.author_id: a.author for a in authorships}.values())
+        context["authors"] = [a.author for a in authorships]
         context["excerpt"] = previews.mechanism_excerpt(kinetic_model)
         context["has_original"] = context["excerpt"] is not None
         if source:
@@ -530,8 +530,15 @@ class KineticModelDetail(DetailView):
     context_object_name = "kinetic_model"
     paginate_per_page = 25
 
+    def get_queryset(self):
+        # The source and its authors in two queries, however often the page uses source.author_line
+        return KineticModel.objects.select_related("source").prefetch_related(
+            Prefetch("source__authorship_set", queryset=Authorship.objects.select_related("author").order_by("order")),
+        )
+
     def get_context_data(self, **kwargs):
-        kinetic_model = self.get_object()
+        # The model get() read (get_queryset), not a second read of it
+        kinetic_model = self.object
         context = super().get_context_data(**kwargs)
         
         # Get thermo and transport comments

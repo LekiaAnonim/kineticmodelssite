@@ -9,7 +9,7 @@ import shutil
 import tempfile
 
 from django.core.files.base import ContentFile
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -330,9 +330,11 @@ class ModelPreviewTests(TestCase):
         self.assertContains(response, "Prometheus keeps no CHEMKIN file of this model")
         self.assertNotContains(response, "cantera-original")
 
-    def test_an_authorship_stored_twice_is_named_once(self):
+    def test_an_author_is_named_once(self):
+        # A second authorship of an author is refused (Authorship's unique constraint)
         burke = self.source.authorship_set.get(order=0)
-        Authorship.objects.create(source=self.source, author=burke.author, order=0)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Authorship.objects.create(source=self.source, author=burke.author, order=0)
         response = self.client.get(reverse("kinetic-model-preview", args=[self.model.pk]), **XHR)
         self.assertEqual([str(author) for author in response.context["authors"]], ["Burke, Sinéad M.", "Curran, Henry J."])
 
