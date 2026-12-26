@@ -1,38 +1,57 @@
 /* The preview panel of kinetic models and experimental datasets (partials/preview_drawer.html,
    database/js/preview.js): a panel on the right that shows what a record contains while the
-   list stays where it is. */
+   list stays where it is.
+
+   No Figma frame shows a preview panel, so the panel is composed from the components of the
+   Figma "Prometheus · Publication details" (node 140:2236), the frame of the source and
+   publication pages it opens from:
+   - panel head: the "Section heading" of Bibliographic details (140:2324), 60 px, with the
+     "Publication type" pill (140:2282) as the record's kind;
+   - body: the "Metadata" column (140:2327), 24 px padding and gaps;
+   - counts: the "Publication facts" row (140:2331), 12 px label over a 16 px value;
+   - groups: the "Digital identifier" and "Database record" groups (140:2341, 140:2347), split
+     by a rule, with the 12 px upper-case label of "Authors" (140:2287);
+   - source and reference: the title, authors and journal summary of the identity (140:2285,
+     140:2288, 140:2289);
+   - record fields: the label-and-value rows of "Database record" (140:2349);
+   - links: the "Copy citation" text action (140:2320); downloads: the secondary buttons
+     (140:2296) with the download icon of "Export" (182:4452);
+   - file excerpt: the light code block of the source page's BibTeX;
+   - notes: the "Shared page metadata" box of the dataset list (182:4460).
+*/
 
 .pv-trigger {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 4px 9px;
+    gap: 6px;
+    height: 30px;
+    padding: 0 10px;
     border: 1px solid var(--color-gray-200);
-    border-radius: var(--radius-md);
+    border-radius: 6px;
     background: var(--color-white);
     font-size: 12px;
-    font-weight: 500;
-    line-height: 1.3;
-    color: var(--color-gray-700);
+    font-weight: 600;
+    line-height: 1;
+    color: var(--color-primary);
     white-space: nowrap;
     text-decoration: none;
-    transition: border-color var(--transition-fast), color var(--transition-fast);
+    transition: border-color var(--transition-fast), background var(--transition-fast);
 }
 
 .pv-trigger:hover,
 .pv-trigger:focus-visible {
-    border-color: var(--color-primary-light);
+    border-color: var(--color-primary);
     color: var(--color-primary);
+    text-decoration: none;
 }
 
 .pv-trigger[aria-expanded="true"] {
     border-color: var(--color-primary);
     background: var(--color-primary-bg);
-    color: var(--color-primary-dark);
 }
 
 .pv-trigger .bi {
-    font-size: 13px;
+    font-size: 14px;
 }
 
 /* The panel */
@@ -41,20 +60,25 @@
     border-left: 1px solid var(--color-gray-200);
 }
 
+/* Section heading (Figma 140:2324) */
 .pv-drawer .offcanvas-header {
     gap: 12px;
-    padding: 14px 18px;
+    min-height: 60px;
+    padding: 14px 24px;
     border-bottom: 1px solid var(--color-gray-200);
 }
 
+/* Publication type pill (Figma 140:2282) */
 .pv-drawer__kicker {
-    display: block;
-    margin-bottom: 2px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--color-gray-500);
+    display: inline-block;
+    margin-bottom: 8px;
+    padding: 5px 10px;
+    border-radius: 99px;
+    background: rgba(206, 72, 1, 0.09);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.2;
+    color: var(--color-primary);
 }
 
 .pv-drawer .offcanvas-title {
@@ -72,39 +96,54 @@
     display: flex;
     align-items: center;
     flex: none;
-    gap: 6px;
+    gap: 8px;
     margin-left: auto;
 }
 
 .pv-drawer__nav button:not(.btn-close) {
     display: inline-grid;
     place-items: center;
-    width: 30px;
-    height: 30px;
+    width: 32px;
+    height: 32px;
     border: 1px solid var(--color-gray-200);
-    border-radius: var(--radius-md);
+    border-radius: 6px;
     background: var(--color-white);
-    color: var(--color-gray-700);
+    color: var(--color-gray-900);
+}
+
+.pv-drawer__nav button:not(.btn-close):hover {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
 }
 
 .pv-drawer__nav button:not(.btn-close):disabled {
     opacity: 0.4;
 }
 
+/* Metadata column (Figma 140:2327) */
 .pv-drawer .offcanvas-body {
     display: grid;
     align-content: start;
-    gap: 18px;
-    padding: 18px;
+    gap: 24px;
+    padding: 24px;
 }
 
+/* Publication actions (Figma 140:2293) */
 .pv-drawer__foot {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
-    padding: 12px 18px;
+    gap: 12px;
+    padding: 20px 24px;
     border-top: 1px solid var(--color-gray-200);
-    background: var(--color-gray-50);
+    background: var(--color-white);
+}
+
+.pv-drawer__foot .app-btn {
+    height: 42px;
+    padding: 0 16px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
 }
 
 .pv-loading,
@@ -114,7 +153,7 @@
     gap: 8px;
     margin: 0;
     font-size: 13px;
-    color: var(--color-gray-600);
+    color: var(--color-gray-500);
 }
 
 .pv-loading .spinner-border {
@@ -124,124 +163,188 @@
 /* The preview content (the HTML the panel loads) */
 .pv {
     display: grid;
-    gap: 18px;
+    gap: 24px;
     font-size: 13px;
-    color: var(--color-gray-800);
+    color: var(--color-gray-900);
 }
 
+/* Group label, as "Authors" and "Database record" (Figma 140:2287, 140:2348) */
 .pv h3 {
-    margin: 0 0 8px;
+    margin: 0;
     padding: 0;
     border: 0;
     font-size: 12px;
     font-weight: 600;
-    letter-spacing: 0.04em;
     text-transform: uppercase;
     color: var(--color-gray-500);
 }
 
-.pv-meta {
+/* Publication classification (Figma 140:2279): the kind of record and its identifiers */
+.pv-class {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 10px;
-    margin: 0;
+    justify-content: space-between;
+    gap: 8px 12px;
+}
+
+.pv-pill {
+    display: inline-flex;
+    padding: 5px 10px;
+    border-radius: 99px;
+    background: rgba(206, 72, 1, 0.09);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.2;
+    color: var(--color-primary);
+}
+
+.pv-id {
     font-size: 12px;
     color: var(--color-gray-500);
 }
 
+/* Publication facts (Figma 140:2331) */
 .pv-stats {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-    gap: 8px;
+    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+    gap: 20px 16px;
     margin: 0;
 }
 
 .pv-stats > div {
-    padding: 10px 12px;
-    border: 1px solid var(--color-gray-200);
-    border-radius: var(--radius-lg);
-    background: var(--color-white);
+    display: grid;
+    align-content: start;
+    gap: 8px;
+    min-width: 0;
 }
 
 .pv-stats dt {
-    font-size: 11px;
-    font-weight: 500;
+    font-size: 12px;
+    font-weight: 400;
     color: var(--color-gray-500);
 }
 
 .pv-stats dd {
-    margin: 2px 0 0;
-    font-family: var(--font-mono);
-    font-size: 15px;
+    margin: 0;
+    font-size: 16px;
+    font-weight: 500;
     color: var(--color-gray-900);
+    white-space: nowrap;
 }
 
 .pv-stats .pv-unit {
-    margin-left: 3px;
-    font-family: var(--font-sans);
-    font-size: 11px;
+    margin-left: 4px;
+    font-size: 12px;
+    font-weight: 400;
     color: var(--color-gray-500);
 }
 
+/* Digital identifier and database record groups (Figma 140:2341, 140:2347) */
+.pv-group {
+    display: grid;
+    gap: 12px;
+    padding-top: 22px;
+    border-top: 1px solid var(--color-gray-200);
+}
+
+/* Record fields (Figma 140:2349) */
 .pv-facts {
     display: grid;
-    gap: 6px;
+    gap: 16px;
     margin: 0;
 }
 
 .pv-facts > div {
     display: grid;
-    grid-template-columns: 110px minmax(0, 1fr);
-    gap: 10px;
+    grid-template-columns: 120px minmax(0, 1fr);
+    gap: 16px;
+    font-size: 13px;
 }
 
 .pv-facts dt {
-    font-weight: 500;
+    font-weight: 400;
     color: var(--color-gray-500);
 }
 
 .pv-facts dd {
     margin: 0;
+    font-weight: 500;
+    color: var(--color-gray-900);
     overflow-wrap: anywhere;
 }
 
+/* Source or reference: the identity text (Figma 140:2285, 140:2288, 140:2289) */
 .pv-source {
     display: grid;
-    gap: 4px;
-    padding: 12px 14px;
-    border: 1px solid var(--color-gray-200);
-    border-radius: var(--radius-lg);
-    background: var(--color-gray-50);
+    gap: 8px;
 }
 
 .pv-source__title {
-    font-size: 14px;
+    font-size: 16px;
     font-weight: 600;
-    line-height: 1.35;
+    line-height: 1.3;
     color: var(--color-gray-900);
 }
 
 .pv-source__authors {
-    color: var(--color-gray-700);
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--color-gray-900);
 }
 
 .pv-source__cite {
+    font-size: 14px;
     color: var(--color-gray-500);
 }
 
+/* Text actions (Figma 140:2320) */
 .pv-links {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 14px;
-    margin-top: 4px;
+    gap: 8px 20px;
 }
 
 .pv-links a {
-    font-size: 12px;
-    font-weight: 500;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-primary);
+    overflow-wrap: anywhere;
 }
 
+.pv-links a:hover {
+    color: var(--color-primary-dark);
+}
+
+/* Downloads: secondary buttons (Figma 140:2296) with the download icon of "Export" (182:4452) */
+.pv-downloads {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.pv-download {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    height: 42px;
+    padding: 0 16px;
+    border: 1px solid var(--color-gray-200);
+    border-radius: 6px;
+    background: var(--color-white);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-primary);
+    white-space: nowrap;
+}
+
+.pv-download:hover {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    text-decoration: none;
+}
+
+/* Mixture species: the status chips of the dataset list (Figma 182:4402) */
 .pv-tags {
     display: flex;
     flex-wrap: wrap;
@@ -249,42 +352,34 @@
 }
 
 .pv-tag {
-    padding: 2px 8px;
-    border: 1px solid var(--color-gray-200);
-    border-radius: var(--radius-full);
-    background: var(--color-white);
-    font-size: 12px;
-    color: var(--color-gray-700);
+    padding: 4px 8px;
+    border-radius: 4px;
+    background: #eef2f7;
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--color-gray-500);
 }
 
-.pv-type {
-    padding: 2px 8px;
-    border-radius: var(--radius-full);
-    background: var(--color-gray-100);
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--color-gray-700);
-}
-
-/* The first lines of the file, with line numbers */
+/* The first lines of the file, with line numbers, in the light code block of the BibTeX */
 .pv-file__head {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
     gap: 4px 12px;
-    margin-bottom: 6px;
 }
 
 .pv-file__name {
     font-family: var(--font-mono);
     font-size: 12px;
-    color: var(--color-gray-700);
+    color: var(--color-gray-500);
+    overflow-wrap: anywhere;
 }
 
 .pv-file__note {
-    margin: 6px 0 0;
+    margin: 0;
     font-size: 12px;
+    line-height: 1.6;
     color: var(--color-gray-500);
 }
 
@@ -292,24 +387,25 @@
     max-height: 420px;
     margin: 0;
     overflow: auto;
-    border: 1px solid #1f2a37;
-    border-radius: var(--radius-lg);
-    background: #111827;
+    border: 1px solid var(--color-gray-200);
+    border-radius: 6px;
+    background: var(--color-gray-50);
     font-family: var(--font-mono);
-    font-size: 11.5px;
-    line-height: 1.55;
-    color: #e5e7eb;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--color-gray-900);
 }
 
 .pv-code ol {
     margin: 0;
-    padding: 10px 0;
+    padding: 12px 0;
     list-style: none;
 }
 
 .pv-code li {
     display: grid;
     grid-template-columns: 4.2em minmax(0, 1fr);
+    padding-right: 14px;
     white-space: pre;
 }
 
@@ -317,15 +413,16 @@
     content: attr(data-line);
     padding-right: 12px;
     text-align: right;
-    color: #6b7280;
+    color: var(--color-gray-500);
     user-select: none;
 }
 
 .pv-code .pv-code__gap {
     display: block;
-    padding: 2px 12px 2px 4.9em;
-    color: #9ca3af;
+    padding: 2px 14px 2px 4.9em;
+    font-family: var(--font-sans);
     font-style: italic;
+    color: var(--color-gray-500);
     white-space: normal;
 }
 
@@ -333,21 +430,64 @@
     content: none;
 }
 
+/* Notes and missing records: the "Shared page metadata" box (Figma 182:4460) */
 .pv-empty {
     margin: 0;
-    padding: 12px 14px;
-    border: 1px dashed var(--color-gray-300);
-    border-radius: var(--radius-lg);
-    color: var(--color-gray-600);
+    padding: 16px;
+    border-radius: 6px;
+    background: #eef2f7;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--color-gray-900);
 }
 
-/* A preview opened in its own tab (no panel) */
+/* A preview opened in its own tab (no panel): one panel of the publication page */
 .pv-page {
+    display: grid;
+    gap: 24px;
     max-width: 760px;
     margin: 0 auto;
-    padding: 32px 16px 48px;
+    padding: 28px 16px 48px;
 }
 
 .pv-page__panel {
-    padding: 20px;
+    display: grid;
+    gap: 24px;
+    padding: 28px;
+    border-radius: 12px;
+}
+
+.pv-page__panel h1 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--color-gray-900);
+    overflow-wrap: anywhere;
+}
+
+.pv-page__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding-top: 20px;
+    border-top: 1px solid var(--color-gray-200);
+}
+
+@media (max-width: 575.98px) {
+    .pv-drawer .offcanvas-header,
+    .pv-drawer .offcanvas-body,
+    .pv-drawer__foot {
+        padding-left: 16px;
+        padding-right: 16px;
+    }
+
+    .pv-facts > div {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 4px;
+    }
+
+    .pv-page__panel {
+        padding: 20px 16px;
+    }
 }

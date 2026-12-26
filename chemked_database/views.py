@@ -427,15 +427,30 @@ class PublicationListView(TemplateView):
     template_name = "chemked_database/publication_list.html"
     paginate_by = 25
 
+    # The filter column of the Figma "Experimental datasets" frame (182:4405), for publications
+    FILTERS = ("experiment_type", "year_min", "year_max", "author", "doi", "publication")
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        query = self.request.GET.get("q", "").strip()
-        datasets = references.filter_datasets(ExperimentDataset.objects.all(), q=query)
+        params = self.request.GET
+        query = params.get("q", "").strip()
+        filters = {name: params.get(name, "").strip() for name in self.FILTERS}
+        datasets = references.filter_datasets(
+            ExperimentDataset.objects.all(), q=query, author=filters["author"], doi=filters["doi"],
+            publication=filters["publication"])
+        if filters["experiment_type"] in ExperimentType.values:
+            datasets = datasets.filter(experiment_type=filters["experiment_type"])
+        for name, lookup in (("year_min", "reference_year__gte"), ("year_max", "reference_year__lte")):
+            if filters[name].isdigit():
+                datasets = datasets.filter(**{lookup: int(filters[name])})
         publications = references.group_publications(datasets)
-        page = Paginator(publications, self.paginate_by).get_page(self.request.GET.get("page"))
+        page = Paginator(publications, self.paginate_by).get_page(params.get("page"))
         references.fill_authors(page.object_list)
         context.update({
             "query": query,
+            "filters": filters,
+            "filtered": any(filters.values()) or bool(query),
+            "experiment_types": ExperimentType.choices,
             "page_obj": page,
             "publications": page.object_list,
             "dataset_total": sum(len(p.dataset_ids) for p in publications),
@@ -484,13 +499,14 @@ class PublicationDetailView(TemplateView):
         for dataset in rows:
             if dataset.experiment_type not in publication.experiment_types:
                 publication.experiment_types.append(dataset.experiment_type)
-        sources = references.sources_of(publication.doi, self.datasets)
+        sources = previews_sources(references.sources_of(publication.doi, self.datasets))
         context.update({
             "publication": publication,
             "datasets": rows,
             "datapoint_total": sum(dataset.datapoint_count for dataset in rows),
             "ranges": references.condition_ranges(self.datasets),
-            "sources": previews_sources(sources),
+            "sources": sources,
+            "model_total": sum(len(source.kineticmodel_set.all()) for source in sources),
             "apparatus": sorted({str(dataset.apparatus) for dataset in rows if dataset.apparatus}),
             "detail": next((d.reference_detail for d in rows if d.reference_detail
                             and not d.reference_detail.lower().startswith("converted from")), ""),

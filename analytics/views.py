@@ -36,6 +36,18 @@ PANELS = [
     ("other", "Other responses", "JSON, RDF and other non-HTML answers outside the API"),
     ("bot", "Bots and crawlers", "Requests by crawler; left out of every other count"),
 ]
+# Lists with one name per row: shown as ranked panels in the right column, like the Figma
+# "Top Models" panel (69:3468). The others keep their tables in the main column.
+RANKED = {
+    "page",
+    "download_format",
+    "api_status",
+    "api_client",
+    "client",
+    "referrer",
+    "country",
+    "bot",
+}
 
 
 def _parse_range(params, today):
@@ -89,9 +101,14 @@ def dashboard(request):
             "title": "Site analytics",
             "preset": preset,
             "presets": PRESETS,
+            "preset_ranges": [
+                {"days": days, "start": today - dt.timedelta(days=days - 1)} for days in PRESETS
+            ],
             "range_error": error,
             "charts": charts.charts(data["series"], report.SERIES, totals),
             "panels": panels,
+            "wide_panels": [panel for panel in panels if panel["metric"] not in RANKED],
+            "rank_panels": [panel for panel in panels if panel["metric"] in RANKED],
             "retention_days": conf.get("RETENTION_DAYS"),
             "bot_retention_days": conf.get("BOT_RETENTION_DAYS"),
             "rollup_retention_days": conf.get("ROLLUP_RETENTION_DAYS"),

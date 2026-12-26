@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% load static math_filters utils %}
-{# One publication of experiments and its datasets (views.PublicationDetailView) #}
+{# One publication of experiments (views.PublicationDetailView), from the Figma "Prometheus · Publication details" (node 140:2236), the frame the kinetic-model source page follows too #}
 
 {% block title %}{{ publication.first_authors|default:"Publication" }} {{ publication.year }} | ChemKED | Prometheus{% endblock %}
 
 {% block content %}
-<div class="ck-page ck-pub">
-    <nav class="ck-crumbs" aria-label="Breadcrumb">
+<div class="src-ui src-detail ck-pubpage">
+    <nav class="src-crumbs" aria-label="Breadcrumb">
         <ol>
             <li><a href="{% url 'home' %}">Home</a></li>
             <li><a href="{% url 'chemked_database:home' %}">ChemKED</a></li>
@@ -15,187 +15,229 @@
         </ol>
     </nav>
 
-    <header class="app-panel ck-pub__identity" aria-labelledby="ck-pub-title">
-        <span class="ck-pub__kicker"><i class="bi bi-journal-text" aria-hidden="true"></i>Publication of experiments</span>
-        {% with title=sources.0.source_title %}
-        <h1 id="ck-pub-title">{% if title %}{{ title|titlecase }}{% else %}{{ publication.first_authors|default:"Authors not given" }} ({{ publication.year }}){% endif %}</h1>
-        {% endwith %}
-        {% if publication.authors %}<p class="ck-pub__authors">{{ publication.authors|join:"; " }}</p>{% endif %}
-        <p class="ck-pub__cite">{{ publication.citation }}</p>
-        {% if detail %}<p class="ck-pub__detail">{{ detail }}</p>{% endif %}
-        <div class="ck-pub__actions">
-            {% if publication.doi %}
-            <a class="app-btn" href="https://doi.org/{{ publication.doi }}" target="_blank" rel="noopener">Open DOI</a>
-            <span class="ck-pub__doi is-mono">{{ publication.doi }}</span>
-            {% else %}
-            <span class="ck-sub">This reference gives no DOI: the page is keyed on its year and citation.</span>
-            {% endif %}
+    <header class="src-heading">
+        <div class="src-heading__copy">
+            <h1>Publication details</h1>
+            <p>Bibliographic information and experimental datasets associated with this publication.</p>
         </div>
     </header>
 
-    {% if sources %}
-    <!-- The kinetic-model sources of the same publication -->
-    <section class="app-panel ck-pub__models" aria-labelledby="ck-pub-models-title">
-        <div class="ck-panel__head">
-            <h2 id="ck-pub-models-title" class="ck-panel__title"><i class="bi bi-diagram-3" aria-hidden="true"></i>Kinetic models from this publication</h2>
+    <!-- Publication identity (Figma 140:2278) -->
+    <section class="app-panel src-detail__identity" aria-labelledby="src-detail-title">
+        <div class="src-detail__type">
+            <span class="src-detail__type-label"><img class="app-icon" src="{% static 'database/images/icons/document-111827-24.svg' %}" alt="" width="22" height="22"><span class="src-pill">Publication of experiments</span></span>
+            <span class="src-detail__id">{{ datasets|length|pluralize:"dataset" }}</span>
         </div>
-        <ul class="ck-pub__sources">
-            {% for source in sources %}
-            <li>
-                <a class="ck-pub__source" href="{% url 'source-detail' source.pk %}">Source page: {% if source.source_title %}{{ source.source_title|titlecase }}{% else %}Untitled source{% endif %}</a>
-                {% with models=source.kineticmodel_set.all %}
-                {% if models %}
-                <span class="ck-sub">{% for model in models %}<a href="{% url 'kinetic-model-detail' model.pk %}">{{ model.model_name }}</a> ({{ model.species_count }} species, {{ model.reaction_count }} reactions){% if not forloop.last %}; {% endif %}{% endfor %}</span>
+        {% with title=sources.0.source_title %}
+        <h2 id="src-detail-title" class="src-detail__title">{% if title %}{{ title|titlecase }}{% else %}{{ publication.first_authors|default:"Authors not given" }} ({{ publication.year }}){% endif %}</h2>
+        {% endwith %}
+        {% if publication.authors %}
+        <div class="src-detail__authors">
+            <h3 class="src-detail__label">Authors</h3>
+            <p>{{ publication.authors|join:"; " }}</p>
+        </div>
+        {% endif %}
+        <p class="src-detail__journal">
+            {% if publication.journal %}<strong>{{ publication.journal }}</strong><span aria-hidden="true">·</span>{% endif %}
+            <span>{{ publication.year }}{% if publication.volume %} · Volume {{ publication.volume }}{% endif %}{% if publication.pages %} · Pages {{ publication.pages }}{% endif %}</span>
+        </p>
+        {% if detail %}<p class="src-detail__note">{{ detail }}</p>{% endif %}
+        <div class="src-detail__actions">
+            {% if publication.doi %}
+            <a class="app-btn src-btn--tall" href="https://doi.org/{{ publication.doi }}" target="_blank" rel="noopener">Open DOI</a>
+            {% endif %}
+            <button class="app-btn-secondary src-btn--accent src-btn--tall copy-btn" type="button" data-copy="src-citation"><img class="app-icon" src="{% static 'database/images/icons/duplicate-111827.svg' %}" alt="" width="17" height="17"><span>Copy citation</span></button>
+            {% if publication.doi %}
+            <a class="src-detail__doi-text" href="https://doi.org/{{ publication.doi }}" target="_blank" rel="noopener">{{ publication.doi }}</a>
+            {% else %}
+            <span class="src-detail__note">This reference gives no DOI: the page is keyed on its year and citation.</span>
+            {% endif %}
+        </div>
+    </section>
+
+    <div class="src-detail__columns">
+        <div class="src-detail__main">
+            <!-- Experimental datasets, in the place of the frame's associated kinetic models (Figma 140:2302) -->
+            <section class="app-panel src-detail__models" aria-labelledby="src-datasets-title">
+                <div class="src-detail__section-head">
+                    <h2 id="src-datasets-title" class="app-panel__title"><img class="app-icon" src="{% static 'database/images/icons/flask-conical.svg' %}" alt="" width="20" height="20">Experimental datasets <span class="src-count">{{ datasets|length }}</span></h2>
+                </div>
+                <div class="src-detail__scroll">
+                    <table class="app-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Dataset file</th>
+                                <th scope="col">Experiment type</th>
+                                <th scope="col" class="is-end">Points</th>
+                                <th scope="col"><span class="visually-hidden">Preview</span></th>
+                                <th scope="col"><span class="visually-hidden">Open</span></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for dataset in datasets %}
+                            <tr class="clickable-row" data-href="{% url 'chemked_database:dataset-detail' dataset.pk %}">
+                                <td>
+                                    <a href="{% url 'chemked_database:dataset-detail' dataset.pk %}">{{ dataset.chemked_file_path }}</a>
+                                    {% if dataset.apparatus %}<span class="ck-sub">{{ dataset.apparatus.kind|capfirst }}{% if dataset.apparatus.institution %} · {{ dataset.apparatus.institution|truncatechars:48 }}{% endif %}</span>{% endif %}
+                                </td>
+                                <td>{% include "chemked_database/partials/ck_type.html" with type=dataset.experiment_type %}</td>
+                                <td class="is-number">{{ dataset.datapoint_count }}</td>
+                                <td class="is-end"><a class="pv-trigger" href="{% url 'chemked_database:dataset-preview' dataset.pk %}" data-preview-url="{% url 'chemked_database:dataset-preview' dataset.pk %}" data-preview-title="{{ dataset.chemked_file_path }}" data-preview-kicker="Experimental dataset {{ dataset.pk }}" data-preview-open="{% url 'chemked_database:dataset-detail' dataset.pk %}" aria-controls="preview-drawer" aria-expanded="false" aria-label="Preview {{ dataset.chemked_file_path }}"><i class="bi bi-eye" aria-hidden="true"></i>Preview</a></td>
+                                <td class="is-end"><img class="app-icon" src="{% static 'database/images/icons/arrow-right.svg' %}" alt="" width="15" height="15"></td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- The kinetic models of the same publication; the panel and empty state of Figma 140:2302 and 140:2308 -->
+            <section class="app-panel src-detail__models" aria-labelledby="src-models-title">
+                <div class="src-detail__section-head">
+                    <h2 id="src-models-title" class="app-panel__title"><img class="app-icon" src="{% static 'database/images/icons/database-111827.svg' %}" alt="" width="20" height="20">Kinetic models from this publication <span class="src-count">{{ model_total }}</span></h2>
+                </div>
+                {% if sources %}
+                <div class="src-detail__scroll">
+                    <table class="app-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Model name</th>
+                                <th scope="col" class="is-end">Species</th>
+                                <th scope="col" class="is-end">Reactions</th>
+                                <th scope="col"><span class="visually-hidden">Preview</span></th>
+                                <th scope="col"><span class="visually-hidden">Open</span></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for source in sources %}
+                            {% for km in source.kineticmodel_set.all %}
+                            <tr class="clickable-row" data-href="{% url 'kinetic-model-detail' km.pk %}">
+                                <td><a href="{% url 'kinetic-model-detail' km.pk %}">{{ km.model_name }}</a><span class="ck-sub"><a href="{% url 'source-detail' source.pk %}">Source page {{ source.pk }}</a></span></td>
+                                <td class="is-number">{{ km.species_count|default:"—" }}</td>
+                                <td class="is-number">{{ km.reaction_count|default:"—" }}</td>
+                                <td class="is-end"><a class="pv-trigger" href="{% url 'kinetic-model-preview' km.pk %}" data-preview-url="{% url 'kinetic-model-preview' km.pk %}" data-preview-title="{{ km.model_name }}" data-preview-kicker="Kinetic model {{ km.pk }}" data-preview-open="{% url 'kinetic-model-detail' km.pk %}" aria-controls="preview-drawer" aria-expanded="false" aria-label="Preview {{ km.model_name }}"><i class="bi bi-eye" aria-hidden="true"></i>Preview</a></td>
+                                <td class="is-end"><img class="app-icon" src="{% static 'database/images/icons/arrow-right.svg' %}" alt="" width="15" height="15"></td>
+                            </tr>
+                            {% empty %}
+                            <tr>
+                                <td colspan="5"><a href="{% url 'source-detail' source.pk %}">Source page: {% if source.source_title %}{{ source.source_title|titlecase }}{% else %}Untitled source{% endif %}</a><span class="ck-sub">No kinetic model is linked to this source yet.</span></td>
+                            </tr>
+                            {% endfor %}
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
                 {% else %}
-                <span class="ck-sub">No kinetic model is linked to this source yet.</span>
+                <div class="src-detail__empty">
+                    <span class="src-detail__empty-icon"><img class="app-icon" src="{% static 'database/images/icons/database-white-24.svg' %}" alt="" width="24" height="24"></span>
+                    <p class="src-detail__empty-title">No kinetic models from this publication</p>
+                    <p class="src-detail__empty-text">{% if publication.doi %}No kinetic-model source in Prometheus has this DOI.{% else %}Kinetic models are linked to experiments by DOI, and this reference gives none.{% endif %}</p>
+                    <a class="app-btn-secondary src-btn--accent src-btn--tall" href="{% url 'kinetic-model-list' %}">Browse kinetic models</a>
+                </div>
                 {% endif %}
-                {% endwith %}
-            </li>
-            {% endfor %}
-        </ul>
-    </section>
-    {% endif %}
+            </section>
 
-    <section class="ck-pub__stats" aria-label="What the datasets of this publication cover">
-        <div class="app-panel ck-pub__stat"><span>Datasets</span><strong>{{ datasets|length }}</strong></div>
-        <div class="app-panel ck-pub__stat"><span>Datapoints</span><strong>{{ datapoint_total }}</strong></div>
-        <div class="app-panel ck-pub__stat"><span>Temperature</span><strong>{% if ranges.min_temp is not None %}{{ ranges.min_temp|floatformat:0 }}–{{ ranges.max_temp|floatformat:0 }} K{% else %}—{% endif %}</strong></div>
-        <div class="app-panel ck-pub__stat"><span>Pressure</span><strong>{% if ranges.min_pressure is not None %}{{ ranges.min_pressure|divide:101325|floatformat:"-2" }}–{{ ranges.max_pressure|divide:101325|floatformat:"-2" }} atm{% else %}—{% endif %}</strong></div>
-        <div class="app-panel ck-pub__stat"><span>Equivalence ratio</span><strong>{% if ranges.min_phi is not None %}{{ ranges.min_phi|floatformat:"-2" }}–{{ ranges.max_phi|floatformat:"-2" }}{% else %}—{% endif %}</strong></div>
-    </section>
+            <!-- Citation (Figma 140:2315) -->
+            <section class="app-panel src-panel src-detail__citation" aria-labelledby="src-cite-title">
+                <div class="src-panel__head">
+                    <h2 id="src-cite-title" class="app-panel__title">Citation</h2>
+                    <span class="src-panel__meta">Plain text</span>
+                </div>
+                <p class="src-detail__cite-text" id="src-citation">{% if publication.authors %}{{ publication.authors|join:"; " }}. {% endif %}{% with title=sources.0.source_title %}{% if title %}{{ title|titlecase }}. {% endif %}{% endwith %}{{ publication.citation }}.{% if publication.doi %} DOI: {{ publication.doi }}.{% endif %}</p>
+                <button class="src-detail__copy-link copy-btn" type="button" data-copy="src-citation"><img class="app-icon" src="{% static 'database/images/icons/duplicate-111827.svg' %}" alt="" width="16" height="16"><span>Copy citation</span></button>
+            </section>
+        </div>
 
-    <section class="app-panel" aria-labelledby="ck-pub-datasets-title">
-        <div class="ck-panel__head">
-            <h2 id="ck-pub-datasets-title" class="ck-panel__title"><i class="bi bi-table" aria-hidden="true"></i>Datasets <span class="ck-count">{{ datasets|length }}</span></h2>
-            {% if apparatus %}<span class="ck-panel__meta">{{ apparatus|join:"; " }}</span>{% endif %}
-        </div>
-        <div class="ck-table-wrap">
-            <table class="ck-table ck-pub__table">
-                <thead>
-                    <tr>
-                        <th scope="col">Dataset file</th>
-                        <th scope="col">Experiment type</th>
-                        <th scope="col" class="is-end">Points</th>
-                        <th scope="col"><span class="visually-hidden">Preview</span></th>
-                        <th scope="col"><span class="visually-hidden">Open</span></th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for dataset in datasets %}
-                    <tr>
-                        <td>
-                            <a href="{% url 'chemked_database:dataset-detail' dataset.pk %}">{{ dataset.chemked_file_path }}</a>
-                            {% if dataset.apparatus %}<span class="ck-sub">{{ dataset.apparatus.kind|capfirst }}{% if dataset.apparatus.institution %} · {{ dataset.apparatus.institution|truncatechars:48 }}{% endif %}</span>{% endif %}
-                        </td>
-                        <td>{% include "chemked_database/partials/ck_type.html" with type=dataset.experiment_type %}</td>
-                        <td class="is-number">{{ dataset.datapoint_count }}</td>
-                        <td class="is-end"><a class="pv-trigger" href="{% url 'chemked_database:dataset-preview' dataset.pk %}" data-preview-url="{% url 'chemked_database:dataset-preview' dataset.pk %}" data-preview-title="{{ dataset.chemked_file_path }}" data-preview-kicker="Experimental dataset {{ dataset.pk }}" data-preview-open="{% url 'chemked_database:dataset-detail' dataset.pk %}" aria-controls="preview-drawer" aria-expanded="false" aria-label="Preview {{ dataset.chemked_file_path }}"><i class="bi bi-eye" aria-hidden="true"></i>Preview</a></td>
-                        <td class="is-end"><a href="{% url 'chemked_database:dataset-detail' dataset.pk %}" aria-label="Open dataset {{ dataset.pk }}"><img class="app-icon" src="{% static 'database/images/icons/chevron-right-8390a0-16.svg' %}" alt="" width="18" height="18"></a></td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </section>
+        <!-- Bibliographic details (Figma 140:2323) -->
+        <aside class="app-panel src-detail__facts" aria-labelledby="src-facts-title">
+            <div class="src-detail__section-head">
+                <h2 id="src-facts-title" class="app-panel__title"><img class="app-icon" src="{% static 'database/images/icons/information-circle-111827-24.svg' %}" alt="" width="20" height="20">Bibliographic details</h2>
+            </div>
+            <div class="src-detail__facts-body">
+                <div class="src-detail__fact">
+                    <span class="src-detail__fact-label">Journal</span>
+                    <span class="src-detail__fact-value">{{ publication.journal|default:"—" }}</span>
+                </div>
+                <div class="src-detail__fact-row">
+                    <div class="src-detail__fact">
+                        <span class="src-detail__fact-label">Publication year</span>
+                        <span class="src-detail__fact-value">{{ publication.year|default:"—" }}</span>
+                    </div>
+                    <div class="src-detail__fact">
+                        <span class="src-detail__fact-label">Volume</span>
+                        <span class="src-detail__fact-value">{{ publication.volume|default:"—" }}</span>
+                    </div>
+                    <div class="src-detail__fact">
+                        <span class="src-detail__fact-label">Pages</span>
+                        <span class="src-detail__fact-value">{{ publication.pages|default:"—" }}</span>
+                    </div>
+                </div>
+                {% if publication.doi %}
+                <div class="src-detail__group">
+                    <span class="src-detail__fact-label">Digital object identifier (DOI)</span>
+                    <a class="src-detail__doi" href="https://doi.org/{{ publication.doi }}" target="_blank" rel="noopener"><span>{{ publication.doi }}</span><img class="app-icon" src="{% static 'database/images/icons/external-link-111827.svg' %}" alt="" width="18" height="18"></a>
+                    <p class="src-detail__note">Opens the publication on the publisher’s website.</p>
+                </div>
+                {% endif %}
+                <!-- The frame's "Database record" group, with what the datasets cover -->
+                <div class="src-detail__group">
+                    <h3 class="src-detail__label">Experiments</h3>
+                    <dl class="src-detail__record">
+                        <div><dt>Datasets</dt><dd>{{ datasets|length }}</dd></div>
+                        <div><dt>Datapoints</dt><dd>{{ datapoint_total }}</dd></div>
+                        <div><dt>Experiment types</dt><dd>{% for type in publication.experiment_types %}{{ type|capfirst }}{% if not forloop.last %}<br>{% endif %}{% empty %}—{% endfor %}</dd></div>
+                        <div><dt>Temperature</dt><dd>{% if ranges.min_temp is not None %}{{ ranges.min_temp|floatformat:0 }}–{{ ranges.max_temp|floatformat:0 }} K{% else %}—{% endif %}</dd></div>
+                        <div><dt>Pressure</dt><dd>{% if ranges.min_pressure is not None %}{{ ranges.min_pressure|divide:101325|floatformat:"-2" }}–{{ ranges.max_pressure|divide:101325|floatformat:"-2" }} atm{% else %}—{% endif %}</dd></div>
+                        <div><dt>Equivalence ratio</dt><dd>{% if ranges.min_phi is not None %}{{ ranges.min_phi|floatformat:"-2" }}–{{ ranges.max_phi|floatformat:"-2" }}{% else %}—{% endif %}</dd></div>
+                        {% if apparatus %}<div><dt>Apparatus</dt><dd>{% for name in apparatus %}{{ name }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</dd></div>{% endif %}
+                    </dl>
+                </div>
+            </div>
+        </aside>
+    </div>
     {% include "partials/preview_drawer.html" %}
 </div>
 {% endblock %}
 
 {% block extra_css %}
+{% include "database/sources_styles.html" %}
+{# For the experiment type badges and the second lines of the rows (.ck-type, .ck-sub) #}
 {% include "chemked_database/partials/ck_styles.html" %}
 <link rel="stylesheet" href="{% static 'database/css/preview.css' %}">
+{% include "database/publication_detail_styles.html" %}
 <style>
-.ck-pub__identity {
-    display: grid;
-    gap: 8px;
-    padding: 22px 24px;
+.ck-pubpage {
+    --ck-line: var(--color-gray-200);
 }
 
-.ck-pub__kicker {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--color-gray-500);
-}
-
-.ck-pub .ck-pub__identity h1 {
-    font-size: 24px;
-    line-height: 1.3;
-}
-
-.ck-pub__authors {
-    margin: 0;
-    font-size: 14px;
-    color: var(--color-gray-800);
-}
-
-.ck-pub__cite,
-.ck-pub__detail {
-    margin: 0;
-    font-size: 13px;
-    color: var(--color-gray-600);
-}
-
-.ck-pub__actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px 16px;
-    margin-top: 6px;
-}
-
-.ck-pub__doi {
-    font-size: 12px;
-    color: var(--color-gray-600);
-}
-
-.ck-pub__sources {
-    display: grid;
-    gap: 10px;
-    margin: 0;
-    padding: 14px 20px 18px;
-    list-style: none;
-}
-
-.ck-pub__source {
-    font-size: 13px;
-    font-weight: 600;
-}
-
-.ck-pub__stats {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 12px;
-}
-
-.ck-pub__stat {
-    display: grid;
-    gap: 4px;
-    padding: 14px 16px;
-}
-
-.ck-pub__stat span {
-    font-size: 12px;
-    color: var(--color-gray-500);
-}
-
-.ck-pub__stat strong {
-    font-family: var(--font-mono);
-    font-size: 16px;
-    font-weight: 500;
-    color: var(--color-gray-900);
-}
-
-.ck-pub__table {
-    min-width: 640px;
+.ck-pubpage .ck-sub a {
+    color: inherit;
 }
 </style>
 {% endblock %}
 
 {% block extra_js %}
 <script src="{% static 'database/js/preview.js' %}"></script>
+<script>
+document.querySelectorAll('.clickable-row').forEach(row => {
+    row.addEventListener('click', function(event) {
+        if (event.target.closest('a, button')) return;
+        window.location.href = this.dataset.href;
+    });
+});
+
+// Copy the citation; the label says "Copied" for two seconds
+document.querySelectorAll('.copy-btn').forEach(btn => {
+    btn.addEventListener('click', function() {
+        const target = document.getElementById(this.dataset.copy);
+        if (!target || !navigator.clipboard) return;
+        navigator.clipboard.writeText(target.textContent.replace(/\s+/g, ' ').trim()).then(() => {
+            const label = this.querySelector('span');
+            const original = label.textContent;
+            label.textContent = 'Copied';
+            setTimeout(() => { label.textContent = original; }, 2000);
+        });
+    });
+});
+</script>
 {% endblock %}

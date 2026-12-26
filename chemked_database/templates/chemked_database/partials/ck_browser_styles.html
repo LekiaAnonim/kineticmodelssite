@@ -1,0 +1,210 @@
+{% comment %}The filter column and records of a ChemKED list, from the Figma "Prometheus · Experimental
+datasets" (node 182:4354): Filters (182:4405), Dataset results (182:4446), Shared page metadata (182:4460)
+and Records table (182:4467). The dataset and publication lists include it after ck_styles.html.{% endcomment %}
+<style>
+.ck-dsr__ref {
+    display: block;
+    color: var(--color-gray-500);
+}
+
+.ck-dsr__ref:hover {
+    color: var(--color-primary);
+}
+
+.ck-list__browser {
+    display: grid;
+    grid-template-columns: 254px minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
+    min-width: 0;
+}
+
+/* Filters (Figma 182:4405) */
+.ck-filters {
+    display: grid;
+    gap: 18px;
+    padding: 18px;
+}
+
+.ck-filters__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.ck-filters__head h2 {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--color-gray-900);
+}
+
+.ck-filters__head a {
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.ck-filters__pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.ck-filters__loading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--color-gray-500);
+}
+
+.ck-filters__loading.d-none {
+    display: none;
+}
+
+.ck-filters__loading .spinner-border {
+    color: var(--color-primary);
+}
+
+.ck-filters__apply {
+    justify-self: start;
+}
+
+/* Results */
+.ck-results {
+    display: grid;
+    gap: 14px;
+    min-width: 0;
+}
+
+.ck-results__toolbar {
+    display: flex;
+    gap: 12px;
+}
+
+.ck-results__body {
+    display: grid;
+    gap: 14px;
+    min-width: 0;
+    transition: opacity var(--transition-fast);
+}
+
+/* Results partial (partials/dataset_table.html) */
+.ck-dsr__summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 16px;
+}
+
+.ck-dsr__count {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--color-gray-900);
+}
+
+.ck-dsr__active {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    font-size: 12px;
+}
+
+.ck-dsr__guide {
+    display: grid;
+    gap: 8px;
+    padding: 16px;
+}
+
+.ck-dsr__guide p {
+    margin: 0;
+}
+
+.ck-dsr__guide-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-gray-900);
+}
+
+.ck-dsr__guide-text {
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--color-gray-600);
+}
+
+.ck-dsr__guide-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    justify-self: start;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.ck-dsr__records-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 13px 20px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--color-gray-900);
+}
+
+.ck-dsr__table {
+    min-width: 640px;
+}
+
+.ck-dsr__table th {
+    border-top: 1px solid var(--color-gray-200);
+}
+
+.ck-dsr__table th:nth-child(2) {
+    width: 190px;
+}
+
+.ck-dsr__file {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 991.98px) {
+    .ck-list__browser {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .ck-filters {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .ck-filters__head,
+    .ck-filters__loading {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (max-width: 575.98px) {
+    .ck-filters {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .ck-results__toolbar {
+        flex-direction: column;
+    }
+
+    .ck-results__toolbar .ck-search {
+        flex: none;
+    }
+
+    .ck-browse__summary {
+        padding-top: 0;
+    }
+}
+</style>

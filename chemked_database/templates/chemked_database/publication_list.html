@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% load static %}
-{# The publications that the experimental datasets come from (views.PublicationListView) #}
+{# The publications that the experimental datasets come from (views.PublicationListView), from the Figma "Prometheus · Experimental datasets" (node 182:4354), the frame of its sibling tab, the dataset list #}
 
 {% block title %}Publications | ChemKED | Prometheus{% endblock %}
 
 {% block content %}
-<div class="ck-page ck-pubs">
+<div class="ck-page ck-list">
     <nav class="ck-crumbs" aria-label="Breadcrumb">
         <ol>
             <li><a href="{% url 'home' %}">Home</a></li>
@@ -14,104 +14,152 @@
         </ol>
     </nav>
 
+    <!-- Page heading (Figma 182:4386) -->
     <header class="ck-heading ck-heading--lg">
         <div class="ck-heading__intro">
             <h1>Publications</h1>
             <p class="ck-lede">The papers and reports that the experimental datasets come from. A publication page lists its datasets and links to the kinetic models from the same paper.</p>
         </div>
+        <a class="app-btn" href="{% url 'chemked_database:dataset-upload' %}"><i class="bi bi-upload" aria-hidden="true"></i>Upload</a>
     </header>
 
+    <!-- Browse navigation (Figma 182:4396) -->
     <div class="ck-browse">
         <nav class="ck-tabs" aria-label="Experimental data">
             <a class="ck-tab" href="{% url 'chemked_database:apparatus-list' %}">Apparatus</a>
             <a class="ck-tab" href="{% url 'chemked_database:dataset-list' %}">Datasets</a>
             <a class="ck-tab is-active" href="{% url 'chemked_database:publication-list' %}" aria-current="page">Publications</a>
         </nav>
-        <span class="ck-browse__summary">
-            <span><strong>{{ page_obj.paginator.count }}</strong> publication{{ page_obj.paginator.count|pluralize }}</span>
-            <span><strong>{{ dataset_total }}</strong> dataset{{ dataset_total|pluralize }}</span>
-        </span>
+        <span class="ck-browse__summary"><span><strong>{{ page_obj.paginator.count }}</strong> publication{{ page_obj.paginator.count|pluralize }}</span><span><strong>{{ dataset_total }}</strong> dataset{{ dataset_total|pluralize }}</span></span>
     </div>
 
-    <form class="ck-results__toolbar ck-pubs__search" method="get" role="search">
-        <div class="ck-search">
-            <img class="app-icon" src="{% static 'database/images/icons/search-111827-24.svg' %}" alt="" width="20" height="20">
-            <label class="visually-hidden" for="ck-pubs-query">Search publications</label>
-            <input type="search" name="q" id="ck-pubs-query" value="{{ query }}" placeholder="Author, DOI, journal or year, e.g., Burke, S. M. or 10.1016/…" autocapitalize="none" spellcheck="false">
-        </div>
-        <button class="app-btn" type="submit"><img class="app-icon" src="{% static 'database/images/icons/search-white-18.svg' %}" alt="" width="18" height="18">Search</button>
-        {% if query %}<a class="ck-pubs__clear" href="{% url 'chemked_database:publication-list' %}">Clear</a>{% endif %}
-    </form>
+    <!-- Filters and results (Figma 182:4404); one form, so the toolbar search is a filter too -->
+    <form method="get" class="ck-list__browser" role="search">
+        <aside class="app-panel ck-filters" aria-labelledby="ck-filters-title">
+            <div class="ck-filters__head">
+                <h2 id="ck-filters-title"><img class="app-icon" src="{% static 'database/images/icons/filter-111827.svg' %}" alt="" width="18" height="18">Filter publications</h2>
+                <a href="{% url 'chemked_database:publication-list' %}">Reset</a>
+            </div>
+            <div class="ck-field">
+                <label for="ck-pubs-type">Experiment type</label>
+                <select class="form-select" name="experiment_type" id="ck-pubs-type">
+                    <option value="">All types</option>
+                    {% for value, label in experiment_types %}<option value="{{ value }}"{% if filters.experiment_type == value %} selected{% endif %}>{{ label|capfirst }}</option>{% endfor %}
+                </select>
+            </div>
+            <fieldset class="ck-field">
+                <legend>Publication year</legend>
+                <div class="ck-filters__pair">
+                    <label class="visually-hidden" for="ck-pubs-year-min">From year</label>
+                    <input class="form-control" type="number" name="year_min" id="ck-pubs-year-min" value="{{ filters.year_min }}" placeholder="From" min="1600" inputmode="numeric">
+                    <label class="visually-hidden" for="ck-pubs-year-max">To year</label>
+                    <input class="form-control" type="number" name="year_max" id="ck-pubs-year-max" value="{{ filters.year_max }}" placeholder="To" min="1600" inputmode="numeric">
+                </div>
+            </fieldset>
+            <div class="ck-field">
+                <label for="ck-pubs-author">Author</label>
+                <input class="form-control" type="text" name="author" id="ck-pubs-author" value="{{ filters.author }}" placeholder="e.g., Burke, S. M." autocapitalize="none" spellcheck="false">
+            </div>
+            <div class="ck-field">
+                <label for="ck-pubs-publication">Journal</label>
+                <input class="form-control" type="text" name="publication" id="ck-pubs-publication" value="{{ filters.publication }}" placeholder="e.g., Combustion and Flame">
+            </div>
+            <div class="ck-field">
+                <label for="ck-pubs-doi">DOI contains</label>
+                <input class="form-control" type="text" name="doi" id="ck-pubs-doi" value="{{ filters.doi }}" placeholder="10.1016/…" autocapitalize="none" spellcheck="false">
+            </div>
+            <button class="app-btn ck-filters__apply" type="submit">Apply filters</button>
+        </aside>
 
-    <section class="app-panel" aria-labelledby="ck-pubs-title">
-        <div class="ck-panel__head">
-            <h2 id="ck-pubs-title" class="ck-panel__title"><i class="bi bi-journal-text" aria-hidden="true"></i>{% if query %}Publications matching “{{ query }}”{% else %}All publications{% endif %}</h2>
-        </div>
-        {% if publications %}
-        <div class="ck-table-wrap">
-            <table class="ck-table ck-pubs__table">
-                <thead>
-                    <tr>
-                        <th scope="col">Publication</th>
-                        <th scope="col">Experiments</th>
-                        <th scope="col" class="is-end">Year</th>
-                        <th scope="col" class="is-end">Datasets</th>
-                        <th scope="col"><span class="visually-hidden">Open</span></th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for publication in publications %}
-                    <tr>
-                        <td>
-                            <a class="ck-pubs__name" href="{{ publication.url }}">{{ publication.first_authors|default:"Authors not given" }}</a>
-                            <span class="ck-sub">{{ publication.citation }}</span>
-                            {% if publication.doi %}<span class="ck-sub is-mono">DOI {{ publication.doi }}</span>{% endif %}
-                        </td>
-                        <td><span class="ck-pubs__types">{% for type in publication.experiment_types %}{% include "chemked_database/partials/ck_type.html" with type=type %}{% endfor %}</span></td>
-                        <td class="is-number">{{ publication.year|default:"—" }}</td>
-                        <td class="is-number">{{ publication.dataset_ids|length }}</td>
-                        <td class="is-end"><a href="{{ publication.url }}" aria-label="Open the publication of {{ publication.first_authors }} {{ publication.year }}"><img class="app-icon" src="{% static 'database/images/icons/chevron-right-8390a0-16.svg' %}" alt="" width="18" height="18"></a></td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-        {% include "chemked_database/partials/ck_pager.html" with page=page_obj noun="publications" label="Publication pages" %}
-        {% else %}
-        <p class="ck-empty"><i class="bi bi-inbox" aria-hidden="true"></i>No publication matches “{{ query }}”. <a href="{% url 'chemked_database:publication-list' %}">Show all</a></p>
-        {% endif %}
-    </section>
+        <section class="ck-results" aria-labelledby="ck-results-count">
+            <!-- Result toolbar (Figma 182:4447) -->
+            <div class="ck-results__toolbar">
+                <div class="ck-search">
+                    <img class="app-icon" src="{% static 'database/images/icons/search-111827-24.svg' %}" alt="" width="20" height="20">
+                    <label class="visually-hidden" for="ck-pubs-query">Search publications</label>
+                    <input type="search" name="q" id="ck-pubs-query" value="{{ query }}" placeholder="Author, DOI, journal or year, e.g., Burke, S. M. or 10.1016/…" autocapitalize="none" spellcheck="false">
+                </div>
+                <button class="app-btn" type="submit"><img class="app-icon" src="{% static 'database/images/icons/search-white-18.svg' %}" alt="" width="18" height="18">Search</button>
+            </div>
+
+            <div class="ck-results__body">
+                <!-- Dataset results summary and active filters (Figma 182:4456) -->
+                <div class="ck-dsr__summary">
+                    <h2 class="ck-dsr__count" id="ck-results-count">{{ page_obj.paginator.count|default:0 }} publication{{ page_obj.paginator.count|default:0|pluralize }}</h2>
+                    {% if filtered %}
+                    <div class="ck-dsr__active">
+                        {% if query %}<span class="ck-chip">Search: {{ query }}</span>{% endif %}
+                        {% for value, label in experiment_types %}{% if filters.experiment_type == value %}<span class="ck-chip">Experiment type: {{ label|capfirst }}</span>{% endif %}{% endfor %}
+                        {% if filters.year_min %}<span class="ck-chip">From {{ filters.year_min }}</span>{% endif %}
+                        {% if filters.year_max %}<span class="ck-chip">To {{ filters.year_max }}</span>{% endif %}
+                        {% if filters.author %}<span class="ck-chip">Author: {{ filters.author }}</span>{% endif %}
+                        {% if filters.publication %}<span class="ck-chip">Journal: {{ filters.publication }}</span>{% endif %}
+                        {% if filters.doi %}<span class="ck-chip">DOI: {{ filters.doi }}</span>{% endif %}
+                        <a href="{% url 'chemked_database:publication-list' %}">Clear filters</a>
+                    </div>
+                    {% endif %}
+                </div>
+
+                <!-- Guidance (Figma 182:4460) -->
+                <div class="app-panel ck-dsr__guide">
+                    <p class="ck-dsr__guide-title"><img class="app-icon" src="{% static 'database/images/icons/information-circle-111827-24.svg' %}" alt="" width="16" height="16">About these records</p>
+                    <p class="ck-dsr__guide-text">Each row is one publication: the ChemKED datasets whose references have the same DOI, or the same year and citation when there is no DOI. The search matches an author (“Burke”, “S. M. Burke” or “Burke, S.”), a DOI (bare or a doi.org link), a journal or a year.</p>
+                </div>
+
+                <!-- Records (Figma 182:4467) -->
+                <div class="app-panel ck-dsr__records">
+                    <div class="ck-dsr__records-head">
+                        <i class="bi bi-journal-text" aria-hidden="true"></i>
+                        <span>Publications</span>
+                    </div>
+                    {% if publications %}
+                    <div class="ck-table-wrap">
+                        <table class="ck-table ck-dsr__table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Publication</th>
+                                    <th scope="col">Experiment type</th>
+                                    <th scope="col" class="is-end">Year</th>
+                                    <th scope="col" class="is-end">Datasets</th>
+                                    <th scope="col"><span class="visually-hidden">Open</span></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for publication in publications %}
+                                <tr>
+                                    <td>
+                                        <a class="ck-dsr__file" href="{{ publication.url }}">{{ publication.first_authors|default:"Authors not given" }}</a>
+                                        <span class="ck-sub">{{ publication.citation }}</span>
+                                        {% if publication.doi %}<span class="ck-sub is-mono">DOI {{ publication.doi }}</span>{% endif %}
+                                    </td>
+                                    <td><span class="ck-pubs__types">{% for type in publication.experiment_types %}{% include "chemked_database/partials/ck_type.html" with type=type %}{% endfor %}</span></td>
+                                    <td class="is-number">{{ publication.year|default:"—" }}</td>
+                                    <td class="is-number">{{ publication.dataset_ids|length }}</td>
+                                    <td class="is-end"><a href="{{ publication.url }}" aria-label="Open the publication of {{ publication.first_authors }} {{ publication.year }}"><img class="app-icon" src="{% static 'database/images/icons/chevron-right-8390a0-16.svg' %}" alt="" width="18" height="18"></a></td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% include "chemked_database/partials/ck_pager.html" with page=page_obj noun="publications" label="Publication pages" %}
+                    {% else %}
+                    <p class="ck-empty">
+                        <i class="bi bi-inbox" aria-hidden="true"></i>
+                        No publication matches these filters.
+                        <a href="{% url 'chemked_database:publication-list' %}">Clear filters</a>
+                    </p>
+                    {% endif %}
+                </div>
+            </div>
+        </section>
+    </form>
 </div>
 {% endblock %}
 
 {% block extra_css %}
 {% include "chemked_database/partials/ck_styles.html" %}
+{% include "chemked_database/partials/ck_browser_styles.html" %}
 <style>
-.ck-pubs__search {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-}
-
-.ck-pubs__search .ck-search {
-    flex: 1 1 320px;
-}
-
-.ck-pubs__clear {
-    font-size: 12px;
-    color: var(--color-gray-500);
-}
-
-.ck-pubs__table {
-    min-width: 680px;
-}
-
-.ck-pubs__name {
-    font-size: 13px;
-    font-weight: 500;
-}
-
 .ck-pubs__types {
     display: flex;
     flex-wrap: wrap;

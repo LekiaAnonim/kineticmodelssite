@@ -1,25 +1,29 @@
 {% extends "base.html" %}
 {% load static %}
-{# The preview of a kinetic model opened as a page (a modified click, or no JavaScript) #}
+{# The preview of a kinetic model opened as a page (a modified click, or no JavaScript). Breadcrumb, panel and buttons from the Figma "Prometheus · Publication details" (140:2236) #}
 
 {% block title %}Preview of {{ kinetic_model.model_name }} | Prometheus{% endblock %}
 
 {% block extra_css %}
+{% include "database/sources_styles.html" %}
 <link rel="stylesheet" href="{% static 'database/css/preview.css' %}">
 {% endblock %}
 
 {% block content %}
-<div class="pv-page">
-    <nav aria-label="Breadcrumb">
-        <ol class="breadcrumb">
-            <li class="breadcrumb-item"><a href="{% url 'kinetic-model-list' %}">Kinetic models</a></li>
-            <li class="breadcrumb-item active" aria-current="page">Preview</li>
+<div class="src-ui pv-page">
+    <nav class="src-crumbs" aria-label="Breadcrumb">
+        <ol>
+            <li><a href="{% url 'home' %}">Home</a></li>
+            <li><a href="{% url 'kinetic-model-list' %}">Kinetic models</a></li>
+            <li aria-current="page">Preview</li>
         </ol>
     </nav>
     <section class="app-panel pv-page__panel" aria-labelledby="pv-page-title">
-        <h1 id="pv-page-title" class="h4">{{ kinetic_model.model_name }}</h1>
+        <h1 id="pv-page-title">{{ kinetic_model.model_name }}</h1>
         {% include "database/kineticmodel_preview.html" %}
-        <p class="mt-3 mb-0"><a class="app-btn" href="{% url 'kinetic-model-detail' kinetic_model.pk %}">Open full page</a></p>
+        <div class="pv-page__actions">
+            <a class="app-btn" href="{% url 'kinetic-model-detail' kinetic_model.pk %}">Open full page</a>
+        </div>
     </section>
 </div>
 {% endblock %}
