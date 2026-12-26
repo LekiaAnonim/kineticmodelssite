@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import re
 import subprocess
 from pathlib import Path
@@ -104,6 +105,22 @@ def ignition_amount(ignition_type: Dict[str, Any]) -> Optional[float]:
         return None
 
 
+# A complete HTML character reference: "&amp;", "&#39;" or "&#x27;"
+HTML_ENTITY = re.compile(r"&(?:[A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][0-9A-Fa-f]+);")
+
+
+def plain_text(value: Any) -> str:
+    """*value* as plain text, with each HTML character reference ("&amp;") replaced by its character.
+
+    Some ChemKED files converted from ReSpecTh XML kept the XML escapes ("Energy &amp; Fuels").
+    Only complete references, with the closing semicolon, are replaced, so an ampersand that
+    is part of the text stays. None is "".
+    """
+    if value is None:
+        return ""
+    return HTML_ENTITY.sub(lambda match: html.unescape(match.group(0)), str(value))
+
+
 def ordered_authors(model, authors: Any) -> list:
     """Rows of *model* (FileAuthor or ReferenceAuthor) for ChemKED *authors*, in file order.
 
@@ -112,7 +129,7 @@ def ordered_authors(model, authors: Any) -> list:
     rows = []
     for author in authors or []:
         row, _ = model.objects.get_or_create(
-            name=(author or {}).get("name", ""), orcid=(author or {}).get("ORCID", "") or ""
+            name=plain_text((author or {}).get("name", "")), orcid=(author or {}).get("ORCID", "") or ""
         )
         if row not in rows:
             rows.append(row)
@@ -750,12 +767,13 @@ def store_chemked_data(data: Dict[str, Any], rel_path: str, report: Callable[[st
         dataset.file_version = data.get("file-version", dataset.file_version)
         dataset.chemked_version = data.get("chemked-version", dataset.chemked_version)
         dataset.experiment_type = experiment_type
-        dataset.reference_doi = reference.get("doi", "")
-        dataset.reference_journal = reference.get("journal", "")
+        # Plain text: no HTML character references (plain_text)
+        dataset.reference_doi = plain_text(reference.get("doi"))
+        dataset.reference_journal = plain_text(reference.get("journal"))
         dataset.reference_year = reference["year"]
         dataset.reference_volume = reference.get("volume")
-        dataset.reference_pages = reference.get("pages", "")
-        dataset.reference_detail = reference.get("detail", "")
+        dataset.reference_pages = plain_text(reference.get("pages"))
+        dataset.reference_detail = plain_text(reference.get("detail"))
         dataset.method = data.get("method", "") or ""
         dataset.comments = data.get("comments", [])
         dataset.save()

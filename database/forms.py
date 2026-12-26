@@ -1,6 +1,6 @@
 from django import forms
 from django.contrib.auth.forms import UserCreationForm
-from django.forms import inlineformset_factory
+from django.forms import BaseInlineFormSet, inlineformset_factory
 
 from .models import Source, Author, Authorship, KineticModel
 
@@ -123,11 +123,38 @@ class SourceForm(forms.ModelForm):
         }
 
 
+class BaseAuthorshipFormSet(BaseInlineFormSet):
+    """The authorships of a source, each author at most once (Authorship's unique constraint)."""
+
+    def clean(self):
+        super().clean()
+        seen = set()
+        for form in self.forms:
+            data = getattr(form, "cleaned_data", None)
+            if not data or data.get("DELETE"):
+                continue
+            author = data.get("author")
+            firstname = (data.get("author_firstname") or "").strip()
+            lastname = (data.get("author_lastname") or "").strip()
+            if author is None and firstname and lastname:
+                # The view gives typed names the author of that name, or a new one
+                author = Author.objects.filter(firstname=firstname, lastname=lastname).first()
+                key = author.pk if author else (firstname, lastname)
+            elif author is not None:
+                key = author.pk
+            else:
+                continue
+            if key in seen:
+                raise forms.ValidationError("An author is listed twice. List each author once.")
+            seen.add(key)
+
+
 # Inline formset for managing authors within a source
 AuthorshipFormSet = inlineformset_factory(
     Source,
     Authorship,
     form=AuthorshipForm,
+    formset=BaseAuthorshipFormSet,
     extra=3,
     can_delete=True,
     min_num=0,
