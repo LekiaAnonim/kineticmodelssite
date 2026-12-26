@@ -277,6 +277,9 @@
                 {% if not dataset.reference_doi and not dataset.reference_journal and not dataset.reference_year and not dataset.reference_volume and not dataset.reference_pages and not dataset.reference_detail %}
                 <p class="ck-empty">No reference details in this file.</p>
                 {% endif %}
+                <p class="ck-panel__foot ck-dataset__publication">
+                    <a href="{{ publication.url }}">{% if publication_count > 1 %}All {{ publication_count }} datasets from this publication{% else %}Publication page{% endif %} →</a>
+                </p>
             </section>
 
             {% if dataset.reference_authors.exists %}

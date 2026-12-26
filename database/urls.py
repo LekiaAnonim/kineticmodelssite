@@ -49,6 +49,7 @@ urlpatterns = [
         views.KineticModelDownloadView.as_view(),
         name="kinetic-model-download",
     ),
+    path(r"kineticmodel/<int:pk>/preview/", views.KineticModelPreview.as_view(), name="kinetic-model-preview"),
     path(r"kineticmodel_search/", views.KineticModelFilterView.as_view(), name="kinetic-model-list"),
     path(r"kineticmodel/compare/", views.KineticModelCompare.as_view(), name="kinetic-model-compare"),
     path(r"kineticmodel/similarity/", views.KineticModelSimilarity.as_view(), name="kinetic-model-similarity"),

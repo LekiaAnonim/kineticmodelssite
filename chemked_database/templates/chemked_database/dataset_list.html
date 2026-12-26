@@ -28,6 +28,7 @@
         <nav class="ck-tabs" aria-label="Experimental data">
             <a class="ck-tab" href="{% url 'chemked_database:apparatus-list' %}">Apparatus</a>
             <a class="ck-tab is-active" href="{% url 'chemked_database:dataset-list' %}" aria-current="page">Datasets</a>
+            <a class="ck-tab" href="{% url 'chemked_database:publication-list' %}">Publications</a>
         </nav>
         <span class="ck-browse__summary"><span><strong>{{ filter.queryset.count }}</strong> datasets in ChemKED</span></span>
     </div>
@@ -57,12 +58,24 @@
                 </div>
             </fieldset>
             <div class="ck-field">
+                <label for="{{ filter.form.author.id_for_label }}">Author</label>
+                <input type="text" class="form-control filter-auto-submit" name="{{ filter.form.author.html_name }}" id="{{ filter.form.author.id_for_label }}" value="{{ filter.form.author.value|default_if_none:'' }}" placeholder="e.g., Burke, S. M." autocapitalize="none" spellcheck="false">
+            </div>
+            <div class="ck-field">
+                <label for="{{ filter.form.publication.id_for_label }}">Publication</label>
+                <input type="text" class="form-control filter-auto-submit" name="{{ filter.form.publication.html_name }}" id="{{ filter.form.publication.id_for_label }}" value="{{ filter.form.publication.value|default_if_none:'' }}" placeholder="Journal or paper title">
+            </div>
+            <div class="ck-field">
+                <label for="{{ filter.form.species.id_for_label }}">Species</label>
+                <input type="text" class="form-control filter-auto-submit" name="{{ filter.form.species.html_name }}" id="{{ filter.form.species.id_for_label }}" value="{{ filter.form.species.value|default_if_none:'' }}" placeholder="e.g., CH4 or n-heptane" autocapitalize="none" spellcheck="false">
+            </div>
+            <div class="ck-field">
                 <label for="{{ filter.form.reference_journal.id_for_label }}">Journal contains</label>
                 {# The filter gives this widget no attributes; it gets the auto-submit class here #}
                 <input type="text" class="form-control filter-auto-submit" name="{{ filter.form.reference_journal.html_name }}" id="{{ filter.form.reference_journal.id_for_label }}" value="{{ filter.form.reference_journal.value|default_if_none:'' }}" placeholder="e.g., Combustion and Flame">
             </div>
             <div class="ck-field">
-                <label for="{{ filter.form.reference_doi.id_for_label }}">DOI contains</label>
+                <label for="{{ filter.form.reference_doi.id_for_label }}">DOI</label>
                 {{ filter.form.reference_doi }}
             </div>
             <div class="ck-field">
@@ -82,8 +95,8 @@
             <div class="ck-results__toolbar">
                 <div class="ck-search">
                     <img class="app-icon" src="{% static 'database/images/icons/search-111827-24.svg' %}" alt="" width="20" height="20">
-                    <label class="visually-hidden" for="{{ filter.form.species.id_for_label }}">{{ filter.form.species.label }}</label>
-                    <input type="search" class="filter-auto-submit" name="{{ filter.form.species.html_name }}" id="{{ filter.form.species.id_for_label }}" value="{{ filter.form.species.value|default_if_none:'' }}" placeholder="Search datasets by species, e.g., CH4 or n-heptane">
+                    <label class="visually-hidden" for="{{ filter.form.q.id_for_label }}">Search datasets</label>
+                    <input type="search" class="filter-auto-submit" name="{{ filter.form.q.html_name }}" id="{{ filter.form.q.id_for_label }}" value="{{ filter.form.q.value|default_if_none:'' }}" placeholder="Species, author, DOI, journal or year, e.g., CH4 or Burke" autocapitalize="none" spellcheck="false">
                 </div>
                 <button class="app-btn" type="submit"><img class="app-icon" src="{% static 'database/images/icons/search-white-18.svg' %}" alt="" width="18" height="18">Search</button>
             </div>
@@ -93,12 +106,23 @@
             </div>
         </section>
     </form>
+    {% include "partials/preview_drawer.html" %}
 </div>
 {% endblock %}
 
 {% block extra_css %}
 {% include "chemked_database/partials/ck_styles.html" %}
+<link rel="stylesheet" href="{% static 'database/css/preview.css' %}">
 <style>
+.ck-dsr__ref {
+    display: block;
+    color: var(--color-gray-500);
+}
+
+.ck-dsr__ref:hover {
+    color: var(--color-primary);
+}
+
 .ck-list__browser {
     display: grid;
     grid-template-columns: 254px minmax(0, 1fr);
@@ -299,6 +323,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{% static 'database/js/preview.js' %}"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const filterForm = document.getElementById('filter-form');

@@ -1,0 +1,22 @@
+{% comment %}
+The preview panel of a list or search page. A link with data-preview-url opens it and loads that
+URL into it; without JavaScript the link opens the preview as a page. The page also needs
+database/css/preview.css (extra_css) and database/js/preview.js (extra_js).
+{% endcomment %}
+<div class="offcanvas offcanvas-end pv-drawer" tabindex="-1" id="preview-drawer" aria-labelledby="preview-drawer-title">
+    <div class="offcanvas-header">
+        <div>
+            <span class="pv-drawer__kicker" data-preview-kicker>Preview</span>
+            <h2 class="offcanvas-title" id="preview-drawer-title" data-preview-title>Preview</h2>
+        </div>
+        <div class="pv-drawer__nav">
+            <button type="button" data-preview-step="-1" aria-label="Previous in the list" title="Previous in the list"><i class="bi bi-chevron-up" aria-hidden="true"></i></button>
+            <button type="button" data-preview-step="1" aria-label="Next in the list" title="Next in the list"><i class="bi bi-chevron-down" aria-hidden="true"></i></button>
+            <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close the preview"></button>
+        </div>
+    </div>
+    <div class="offcanvas-body" data-preview-body aria-live="polite"></div>
+    <div class="pv-drawer__foot">
+        <a class="app-btn" href="#" data-preview-open>Open full page</a>
+    </div>
+</div>

@@ -128,7 +128,22 @@ class ReactionFilter(django_filters.FilterSet):
 class SourceFilter(django_filters.FilterSet):
     # A title search finds any part of the title, so a few words are enough
     source_title = django_filters.CharFilter(lookup_expr="icontains", label="Source title")
+    # "Burke", "S. M. Burke" and "Burke, S." find the same author (services.literature_search)
+    author = django_filters.CharFilter(method="filter_author", label="Author", max_length=200)
+    # A bare DOI or a doi.org link, in any case
+    doi = django_filters.CharFilter(method="filter_doi", label="DOI", max_length=300)
+    journal_name = django_filters.CharFilter(lookup_expr="icontains", label="Journal")
+
+    def filter_author(self, queryset, name, value):
+        from database.services.literature_search import filter_sources
+
+        return filter_sources(queryset, author=value)
+
+    def filter_doi(self, queryset, name, value):
+        from database.services.literature_search import filter_sources
+
+        return filter_sources(queryset, doi=value)
 
     class Meta:
         model = models.Source
-        fields = ["prime_id", "publication_year", "source_title", "journal_name", "doi"]
+        fields = ["prime_id", "publication_year", "source_title", "journal_name", "doi", "author"]

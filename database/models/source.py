@@ -66,7 +66,9 @@ class Source(models.Model):
 
     @property
     def author_line(self):
-        return "; ".join(str(a.author) for a in self.authorship_set.order_by("order"))
+        # In the order of authorship (Authorship.Meta.ordering); a view that prefetches
+        # authorship_set with its authors reads them once for every use of the line
+        return "; ".join(str(a.author) for a in self.authorship_set.all())
 
     def __str__(self):
         authors = ", ".join(

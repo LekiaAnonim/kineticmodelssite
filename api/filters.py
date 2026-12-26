@@ -289,6 +289,23 @@ class ExperimentDatasetFilter(FilterSet):
     )
     has_license = HasFilter(field_name="license", help_text="true: datasets with a licence.")
 
+    # The publication of the dataset (chemked_database.references); each dataset is listed once
+    author = df.CharFilter(
+        method="filter_publication",
+        help_text="Datasets with a reference author of this name. Part of a name and other forms "
+                  "find the same person: Burke, S. M. Burke, \"Burke, S.\".",
+    )
+    doi = df.CharFilter(
+        method="filter_publication",
+        help_text="Datasets whose reference DOI is this one or starts with it: a bare DOI or a "
+                  "doi.org link, in any case.",
+    )
+    publication = df.CharFilter(
+        method="filter_publication",
+        help_text="Datasets whose reference has this text in its journal or detail, or whose "
+                  "publication has it in its title.",
+    )
+
     class Meta:
         model = cm.ExperimentDataset
         fields = {
@@ -305,6 +322,11 @@ class ExperimentDatasetFilter(FilterSet):
             # Datasets that contain a given species (by name).
             "datapoints__composition__species__species_name": ["icontains"],
         }
+
+    def filter_publication(self, queryset, name, value: str):
+        from chemked_database.references import filter_datasets
+
+        return filter_datasets(queryset, **{name: value})
 
     # Applied together in filter_queryset. The type hints give drf-spectacular the value types.
     def filter_on_one_datapoint(self, queryset, name, value):
@@ -490,9 +512,52 @@ class KineticModelFilter(FilterSet):
                   "the models that contain every species given.",
     )
 
+    # The source of the model (database.services.literature_search); each model is listed once
+    author = df.CharFilter(
+        method="filter_publication",
+        help_text="Models whose source has an author of this name. Part of a name and other forms "
+                  "find the same person: Burke, S. M. Burke, \"Burke, S.\".",
+    )
+    doi = df.CharFilter(
+        method="filter_publication",
+        help_text="Models whose source DOI is this one or starts with it: a bare DOI or a doi.org "
+                  "link, in any case.",
+    )
+    publication = df.CharFilter(
+        method="filter_publication",
+        help_text="Models whose source has this text in its title or journal name.",
+    )
+    year = df.CharFilter(method="filter_publication", help_text="Models whose source was published in this year.")
+
+    def filter_publication(self, queryset, name, value: str):
+        from database.services.literature_search import filter_models
+
+        return filter_models(queryset, **{name: value})
+
     class Meta:
         model = dm.KineticModel
         fields = {"id": ["in"], "prime_id": ["exact"], "source": ["exact"]}
+
+
+class SourceFilter(FilterSet):
+    author = df.CharFilter(
+        method="filter_publication",
+        help_text="Sources with an author of this name. Part of a name and other forms find the "
+                  "same person: Burke, S. M. Burke, \"Burke, S.\".",
+    )
+    doi = df.CharFilter(
+        method="filter_publication",
+        help_text="Sources whose DOI is this one or starts with it: a bare DOI or a doi.org link, in any case.",
+    )
+
+    def filter_publication(self, queryset, name, value: str):
+        from database.services.literature_search import filter_sources
+
+        return filter_sources(queryset, **{name: value})
+
+    class Meta:
+        model = dm.Source
+        fields = {"prime_id": ["exact"], "publication_year": ["exact"], "journal_name": ["exact", "icontains"]}
 
 
 class CompositionSpeciesFilter(FilterSet):

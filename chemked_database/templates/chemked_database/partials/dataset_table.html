@@ -13,7 +13,7 @@
 <!-- Guidance (Figma 182:4460) -->
 <div class="app-panel ck-dsr__guide">
     <p class="ck-dsr__guide-title"><img class="app-icon" src="{% static 'database/images/icons/information-circle-111827-24.svg' %}" alt="" width="16" height="16">About these records</p>
-    <p class="ck-dsr__guide-text">Each row is one ChemKED file. The filters match its experiment type, reference and apparatus; the species search matches part of a species name in its common or per-datapoint mixture.</p>
+    <p class="ck-dsr__guide-text">Each row is one ChemKED file. The search matches a species of its mixture, an author of its reference (“Burke”, “S. M. Burke” or “Burke, S.”), its DOI (bare or a doi.org link), journal or year, its file path or the institution of its apparatus. Preview shows a dataset's conditions and the start of its file without leaving the list.</p>
     <a class="ck-dsr__guide-link" href="https://pr-omethe-us.github.io/PyKED/schema-docs.html" target="_blank" rel="noopener">ChemKED format <img class="app-icon" src="{% static 'database/images/icons/external-link-ce4801-12.svg' %}" alt="" width="12" height="12"></a>
 </div>
 
@@ -32,6 +32,7 @@
                     <th scope="col">Experiment type</th>
                     <th scope="col" class="is-end">Year</th>
                     <th scope="col" class="is-end">Points</th>
+                    <th scope="col"><span class="visually-hidden">Preview</span></th>
                     <th scope="col"><span class="visually-hidden">Open</span></th>
                 </tr>
             </thead>
@@ -40,13 +41,15 @@
                 <tr>
                     <td>
                         <a class="ck-dsr__file" href="{% url 'chemked_database:dataset-detail' dataset.pk %}">{{ dataset.chemked_file_path }}</a>
-                        {% if dataset.apparatus or dataset.reference_doi %}
-                        <span class="ck-sub">{% if dataset.apparatus %}{{ dataset.apparatus.kind|capfirst }}{% if dataset.apparatus.institution %} · {{ dataset.apparatus.institution|truncatechars:48 }}{% endif %}{% endif %}{% if dataset.apparatus and dataset.reference_doi %} · {% endif %}{% if dataset.reference_doi %}DOI {{ dataset.reference_doi }}{% endif %}</span>
+                        {% if dataset.apparatus %}
+                        <span class="ck-sub">{{ dataset.apparatus.kind|capfirst }}{% if dataset.apparatus.institution %} · {{ dataset.apparatus.institution|truncatechars:48 }}{% endif %}</span>
                         {% endif %}
+                        <a class="ck-sub ck-dsr__ref" href="{{ dataset.publication.url }}" title="All datasets from this publication">{% if dataset.publication.authors %}{{ dataset.publication.first_authors }} · {% endif %}{{ dataset.publication.citation }}{% if dataset.publication.doi %} · DOI {{ dataset.publication.doi }}{% endif %}</a>
                     </td>
                     <td>{% include "chemked_database/partials/ck_type.html" with type=dataset.experiment_type %}</td>
                     <td class="is-number">{{ dataset.reference_year|default:"—" }}</td>
                     <td class="is-number">{{ dataset.datapoint_count }}</td>
+                    <td class="is-end"><a class="pv-trigger" href="{% url 'chemked_database:dataset-preview' dataset.pk %}" data-preview-url="{% url 'chemked_database:dataset-preview' dataset.pk %}" data-preview-title="{{ dataset.chemked_file_path }}" data-preview-kicker="Experimental dataset {{ dataset.pk }}" data-preview-open="{% url 'chemked_database:dataset-detail' dataset.pk %}" aria-controls="preview-drawer" aria-expanded="false" aria-label="Preview {{ dataset.chemked_file_path }}"><i class="bi bi-eye" aria-hidden="true"></i>Preview</a></td>
                     <td class="is-end"><a href="{% url 'chemked_database:dataset-detail' dataset.pk %}" aria-label="Open dataset {{ dataset.pk }}"><img class="app-icon" src="{% static 'database/images/icons/chevron-right-8390a0-16.svg' %}" alt="" width="18" height="18"></a></td>
                 </tr>
                 {% endfor %}

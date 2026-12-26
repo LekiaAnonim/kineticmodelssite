@@ -25,6 +25,7 @@ from database.services import (
     chemistry_index, coverage, curves, landing, reaction_search, rmg_matching, shared_chemistry, sub_mechanisms,
 )
 from database.services.chemical_identity import rates_match
+from database.services import literature_search, previews
 from .models import (
     Species,
     Structure,
@@ -145,8 +146,8 @@ SEARCH_SCOPES = [
     },
     {
         "key": "models", "label": "Kinetic models", "url": "kinetic-model-list", "param": "q",
-        "placeholder": "Search kinetic models by name or PrIMe ID…",
-        "examples": [("GRI", "GRI"), ("AramcoMech", "AramcoMech"), ("butanol", "butanol")],
+        "placeholder": "Search kinetic models by name, author, DOI or publication…",
+        "examples": [("GRI", "GRI"), ("AramcoMech", "AramcoMech"), ("S. M. Burke", "S. M. Burke")],
     },
     {
         "key": "sources", "label": "Publications", "url": "source-search", "param": "source_title",
@@ -185,21 +186,67 @@ class DatabaseHomeView(TemplateView):
 
 
 class KineticModelFilterView(ListView):
+    """The kinetic models, found by name, PrIMe ID, author, DOI or publication (literature_search)."""
     model = KineticModel
     paginate_by = 25
-    queryset = KineticModel.objects.order_by("id")
     template_name = "database/kineticmodel_filter.html"
+    # The search fields besides q, by query parameter
+    FIELDS = ("author", "doi", "publication", "year")
 
     def get_queryset(self):
-        queryset = super().get_queryset()
-        query = self.request.GET.get("q", "").strip()
-        if query:
-            queryset = queryset.filter(Q(model_name__icontains=query) | Q(prime_id__iexact=query))
-        return queryset
+        searches = {key: self.request.GET.get(key, "").strip() for key in ("q",) + self.FIELDS}
+        queryset = literature_search.filter_models(KineticModel.objects.all(), **searches)
+        # The counts and the source's authors of each row, in three queries for the page
+        return previews.with_counts(queryset.select_related("source")).prefetch_related(
+            Prefetch("source__authorship_set", queryset=Authorship.objects.select_related("author").order_by("order")),
+        ).order_by("id")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["query"] = self.request.GET.get("q", "").strip()
+        context["fields"] = {key: self.request.GET.get(key, "").strip() for key in self.FIELDS}
+        context["searching"] = bool(context["query"] or any(context["fields"].values()))
+        # The other search parameters, for the pager links
+        context["search_params"] = urlencode([(key, value) for key, value in
+                                              [("q", context["query"]), *context["fields"].items()] if value])
+        context["query_is_doi"] = literature_search.is_doi(context["query"])
+        return context
+
+
+class KineticModelPreview(DetailView):
+    """What a kinetic model contains, for the preview panel of the list and search pages: its
+    counts, its source and the first lines of its own CHEMKIN file. A request from the panel
+    (X-Requested-With) gets the panel's HTML alone; a link opened in a tab gets a page."""
+    model = KineticModel
+    context_object_name = "kinetic_model"
+
+    def get_queryset(self):
+        return previews.with_counts(KineticModel.objects.select_related("source", "license")).annotate(
+            thermo_count=previews.count_of(models.ThermoComment),
+            transport_count=previews.count_of(models.TransportComment),
+        )
+
+    def get_template_names(self):
+        if self.request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            return ["database/kineticmodel_preview.html"]
+        return ["database/kineticmodel_preview_page.html"]
+
+    def get_context_data(self, **kwargs):
+        from chemked_database.references import datasets_of_source, publication_of
+
+        context = super().get_context_data(**kwargs)
+        kinetic_model = self.object
+        source = kinetic_model.source
+        # Some sources hold an authorship twice: each author is named once
+        authorships = source.authorship_set.select_related("author").order_by("order") if source else []
+        context["authors"] = list({a.author_id: a.author for a in authorships}.values())
+        context["excerpt"] = previews.mechanism_excerpt(kinetic_model)
+        context["has_original"] = context["excerpt"] is not None
+        if source:
+            first = datasets_of_source(source).order_by("pk").first()
+            if first:
+                context["experiments_url"] = publication_of(first).url
+                context["experiment_count"] = datasets_of_source(source).count()
         return context
 
 @SidebarLookup
@@ -258,6 +305,10 @@ class SpeciesFilterView(FilterView):
 class SourceFilterView(FilterView):
     filterset_class = SourceFilter
     paginate_by = 25
+    # The authors of each row in one query for the page
+    queryset = Source.objects.prefetch_related(
+        Prefetch("authorship_set", queryset=Authorship.objects.select_related("author").order_by("order")),
+    )
 
 
 @SidebarLookup
@@ -416,13 +467,24 @@ class TransportDetail(DetailView):
 @SidebarLookup
 class SourceDetail(DetailView):
     model = Source
+    queryset = Source.objects.prefetch_related(
+        Prefetch("authorship_set", queryset=Authorship.objects.select_related("author").order_by("order")),
+    )
 
     def get_context_data(self, **kwargs):
+        from chemked_database.references import datasets_of_source, publication_of
+
         context = super().get_context_data(**kwargs)
-        source = self.get_object()
-        kinetic_models = source.kineticmodel_set.all()
+        source = self.object
         context["source"] = source
-        context["kinetic_models"] = kinetic_models
+        context["kinetic_models"] = previews.with_counts(source.kineticmodel_set.order_by("model_name"))
+        # The experiments from the same publication: datasets with its DOI or linked to it
+        datasets = datasets_of_source(source)
+        first = datasets.order_by("pk").first()
+        if first:
+            context["experiments_url"] = publication_of(first).url
+            context["experiment_count"] = datasets.count()
+            context["experiment_types"] = sorted(set(datasets.values_list("experiment_type", flat=True)))
         return context
 
 
