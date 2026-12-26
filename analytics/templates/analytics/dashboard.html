@@ -1,0 +1,306 @@
+{% extends "base.html" %}
+{% load analytics_tags %}
+{# Staff-only usage of the site (analytics/views.py); the list look of the database pages (catalog_styles.html) #}
+
+{% block title %}Site analytics | Prometheus{% endblock %}
+
+{% block content %}
+<div class="cat-page an-page">
+    <nav aria-label="Breadcrumb">
+        <ol class="cat-crumbs">
+            <li><a href="{% url 'home' %}">Home</a></li>
+            <li><span aria-current="page">Site analytics</span></li>
+        </ol>
+    </nav>
+
+    <header class="cat-heading">
+        <div class="cat-heading__intro">
+            <p class="cat-eyebrow">Staff only</p>
+            <div class="cat-heading__title"><h1>Site analytics</h1></div>
+            <p class="cat-lede">Requests to this site from {{ start|date:"j M Y" }} to {{ end|date:"j M Y" }} (UTC), recorded on this server. No cookies, no IP addresses. A visitor is a hash of address and browser that changes every day, so a visitor counts once a day. Bots, crawlers and staff are left out of the counts.</p>
+        </div>
+        <form class="an-range" method="get" action="{% url 'analytics:dashboard' %}">
+            <div class="an-presets" role="group" aria-label="Last days">
+                {% for days in presets %}
+                <a class="cat-btn{% if preset == days %} is-active{% endif %}" href="?days={{ days }}"{% if preset == days %} aria-current="true"{% endif %}>{% if days == 365 %}1 year{% else %}{{ days }} days{% endif %}</a>
+                {% endfor %}
+            </div>
+            <label class="an-field">From <input type="date" name="start" value="{{ start|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}" required></label>
+            <label class="an-field">To <input type="date" name="end" value="{{ end|date:'Y-m-d' }}" max="{{ today|date:'Y-m-d' }}" required></label>
+            <button class="app-btn" type="submit">Show</button>
+        </form>
+    </header>
+    {% if range_error %}<p class="an-alert" role="alert">{{ range_error }}</p>{% endif %}
+
+    <section aria-labelledby="an-totals-title">
+        <h2 class="visually-hidden" id="an-totals-title">Totals</h2>
+        <dl class="an-tiles">
+            <div class="an-tile"><dt><span class="an-key" style="background:#000000"></span>Page views</dt><dd>{{ totals.page_views|thousands }}</dd></div>
+            <div class="an-tile"><dt><span class="an-key" style="background:#0072B2"></span>Visitors</dt><dd>{{ totals.visitors|thousands }}</dd><p>counted once a day</p></div>
+            <div class="an-tile"><dt><span class="an-key" style="background:#009E73"></span>Downloads</dt><dd>{{ totals.downloads|thousands }}</dd></div>
+            <div class="an-tile"><dt><span class="an-key" style="background:#D55E00"></span>Searches</dt><dd>{{ totals.searches|thousands }}</dd><p>{{ totals.empty_searches|thousands }} found nothing</p></div>
+            <div class="an-tile"><dt><span class="an-key" style="background:#B4508C"></span>API requests</dt><dd>{{ totals.api_requests|thousands }}</dd><p>{{ totals.api_clients|thousands }} clients (once a day)</p></div>
+            <div class="an-tile"><dt>Errors</dt><dd>{{ totals.server_errors|thousands }}</dd><p>server errors; {{ totals.not_found|thousands }} not found</p></div>
+            <div class="an-tile"><dt>Mean response</dt><dd>{{ totals.mean_ms|thousands }} ms</dd><p>of {{ totals.requests|thousands }} requests</p></div>
+            <div class="an-tile"><dt>Left out</dt><dd>{{ totals.bot_requests|thousands }}</dd><p>bot requests; {{ totals.staff_requests|thousands }} staff requests</p></div>
+        </dl>
+    </section>
+
+    <section class="app-panel" aria-labelledby="an-trends-title">
+        <div class="app-panel__head">
+            <h2 class="app-panel__title" id="an-trends-title">Over time</h2>
+            <span class="app-panel__meta">{% if days|length > 92 %}Per week{% else %}Per day{% endif %}; each chart has its own scale. Point at a bar for its value.</span>
+        </div>
+        <div class="an-charts">
+            {% for chart in charts %}
+            <figure class="an-chart-box">
+                <figcaption><span class="an-key" style="background:{{ chart.colour }}"></span><strong>{{ chart.label }}</strong> {{ chart.total|thousands }}</figcaption>
+                {{ chart.svg }}
+            </figure>
+            {% endfor %}
+        </div>
+        <details class="an-daily">
+            <summary>The numbers per day</summary>
+            <div class="cat-table-wrap">
+                <table class="app-table">
+                    <thead><tr><th scope="col">Day</th>{% for chart in charts %}<th scope="col" class="is-end">{{ chart.label }}</th>{% endfor %}<th scope="col" class="is-end">Bot requests</th></tr></thead>
+                    <tbody>
+                        {% for row in series reversed %}
+                        <tr><td>{{ row.date|date:"D j M Y" }}</td><td class="is-number">{{ row.page_views|thousands }}</td><td class="is-number">{{ row.visitors|thousands }}</td><td class="is-number">{{ row.downloads|thousands }}</td><td class="is-number">{{ row.searches|thousands }}</td><td class="is-number">{{ row.api_requests|thousands }}</td><td class="is-number">{{ row.bot_requests|thousands }}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    </section>
+
+    <div class="an-grid">
+        {% for panel in panels %}
+        <section class="app-panel an-panel" aria-labelledby="an-{{ panel.metric }}-title">
+            <div class="app-panel__head">
+                <h2 class="app-panel__title" id="an-{{ panel.metric }}-title">{{ panel.title }}</h2>
+                <span class="app-panel__meta">{{ panel.note }}</span>
+            </div>
+            <div class="cat-table-wrap">
+                <table class="app-table">
+                    <thead>
+                        <tr>
+                            {% if panel.metric == "search" or panel.metric == "search_empty" %}
+                            <th scope="col">Where</th><th scope="col">Terms</th>
+                            {% elif panel.metric == "download" %}
+                            <th scope="col">File</th><th scope="col">Format</th>
+                            {% elif panel.metric == "other" %}
+                            <th scope="col">Page</th><th scope="col">Type</th>
+                            {% else %}
+                            <th scope="col">{% if panel.metric == "page_path" or panel.metric == "not_found" %}Address{% elif panel.metric == "api" %}Endpoint{% elif panel.metric == "page" or panel.metric == "error" %}Page{% else %}Name{% endif %}</th>
+                            {% endif %}
+                            <th scope="col" class="is-end">Requests</th>
+                            <th scope="col" class="is-end">Visitors</th>
+                            {% if panel.metric == "page" or panel.metric == "api" %}<th scope="col" class="is-end">Mean ms</th>{% endif %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in panel.rows %}
+                        <tr>
+                            {% if row.key == "(other)" %}
+                            <td class="is-muted"{% if panel.metric == "search" or panel.metric == "search_empty" or panel.metric == "download" or panel.metric == "other" %} colspan="2"{% endif %}>Everything else</td>
+                            {% elif panel.metric == "search" or panel.metric == "search_empty" %}
+                            <td class="is-mono is-wrap">{{ row.where|default:"–" }}</td><td class="is-wrap">{{ row.terms }}</td>
+                            {% elif panel.metric == "download" %}
+                            <td class="is-wrap">{% if row.label %}{{ row.label }}<span class="cat-sub is-mono">{{ row.path }}</span>{% else %}<span class="is-mono">{{ row.path }}</span>{% endif %}</td><td>{{ row.format }}</td>
+                            {% elif panel.metric == "page_path" %}
+                            <td class="is-wrap"><a class="is-mono" href="{{ row.key }}">{{ row.key }}</a>{% if row.label %}<span class="cat-sub">{{ row.label }}</span>{% endif %}</td>
+                            {% elif panel.metric == "other" %}
+                            <td class="is-mono is-wrap">{{ row.target }}</td><td class="is-mono">{{ row.content_type|default:"–" }}</td>
+                            {% elif panel.metric == "page" or panel.metric == "api" or panel.metric == "not_found" or panel.metric == "error" or panel.metric == "action" %}
+                            <td class="is-mono is-wrap">{{ row.key }}</td>
+                            {% else %}
+                            <td class="is-wrap">{{ row.key }}</td>
+                            {% endif %}
+                            <td class="is-number">{{ row.count|thousands }}</td>
+                            <td class="is-number">{{ row.visitors|thousands }}</td>
+                            {% if panel.metric == "page" or panel.metric == "api" %}<td class="is-number">{{ row.mean_ms|thousands }}</td>{% endif %}
+                        </tr>
+                        {% empty %}
+                        <tr><td colspan="5" class="cat-empty">Nothing in this range.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        {% endfor %}
+    </div>
+
+    <p class="an-footnote">
+        Raw requests are kept {{ retention_days }} days ({{ bot_retention_days }} days for bots); the daily totals and top lists are kept {% if rollup_retention_days %}{{ rollup_retention_days }} days{% else %}with no limit{% endif %}. Each day keeps its top keys per list, and visitors in a list are summed over days.
+        {% if live_from %}Numbers from {{ live_from|date:"j M Y" }} on are summed live from the raw requests.{% endif %}
+        Static files, the admin, polling and autocomplete requests are not recorded.
+    </p>
+</div>
+{% endblock %}
+
+{% block extra_css %}
+{% include "database/catalog_styles.html" %}
+<style>
+.an-range {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px;
+}
+
+.an-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.an-presets .cat-btn.is-active {
+    border-color: var(--color-gray-900);
+    color: var(--color-gray-900);
+    font-weight: 600;
+}
+
+.an-field {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    font-size: 12px;
+    color: var(--color-gray-800);
+}
+
+.an-field input {
+    height: 38px;
+    padding: 0 10px;
+    border: 1px solid var(--color-gray-300);
+    border-radius: 6px;
+    background: var(--color-white);
+    font-size: 13px;
+    color: var(--color-gray-900);
+}
+
+.an-alert {
+    margin: 0;
+    padding: 10px 14px;
+    border: 1px solid var(--color-warning);
+    border-radius: 8px;
+    background: var(--color-warning-bg);
+    font-size: 13px;
+    color: var(--color-gray-900);
+}
+
+.an-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 12px;
+    margin: 0;
+}
+
+.an-tile {
+    padding: 16px 18px;
+    border: 1px solid var(--color-gray-200);
+    border-radius: 10px;
+    background: var(--color-white);
+}
+
+.an-tile dt {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-gray-900);
+}
+
+.an-tile dd {
+    margin: 6px 0 0;
+    font-family: var(--font-mono);
+    font-size: 26px;
+    font-weight: 600;
+    line-height: 1.2;
+    color: #000;
+}
+
+.an-tile p {
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: var(--color-gray-700);
+}
+
+.an-key {
+    display: inline-block;
+    flex-shrink: 0;
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+}
+
+.an-charts {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 8px 24px;
+    padding: 0 20px 16px;
+}
+
+.an-chart-box {
+    margin: 0;
+    min-width: 0;
+}
+
+.an-chart-box figcaption {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+    font-size: 15px;
+    color: #000;
+}
+
+.an-chart-box figcaption strong {
+    font-weight: 600;
+}
+
+.an-chart {
+    display: block;
+    width: 100%;
+    height: auto;
+    font-family: var(--font-sans);
+}
+
+.an-daily {
+    border-top: 1px solid var(--color-gray-200);
+}
+
+.an-daily summary {
+    padding: 12px 20px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-primary);
+    cursor: pointer;
+}
+
+.an-daily .cat-table-wrap {
+    max-height: 420px;
+    overflow-y: auto;
+}
+
+.an-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr));
+    gap: 20px;
+    align-items: start;
+}
+
+.an-panel .app-panel__head {
+    display: grid;
+    gap: 4px;
+}
+
+.an-footnote {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--color-gray-700);
+}
+</style>
+{% endblock %}
