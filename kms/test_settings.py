@@ -19,3 +19,7 @@ IMPORTER_WORKSPACES = False
 # A fast-forward of the read copy in a test must not queue a reload of the models on Celery
 # (importer_dashboard/model_reload.py); the tests of the reload run it directly.
 RMG_MODELS_AUTO_RELOAD = False
+
+# Recording a request adds queries, which would change the query counts other apps' tests assert.
+# The analytics tests turn it on.
+ANALYTICS_ENABLED = False

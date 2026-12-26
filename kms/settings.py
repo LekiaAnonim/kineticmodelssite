@@ -51,6 +51,7 @@ INSTALLED_APPS = [
     "database.apps.DatabaseConfig",
     "provenance.apps.ProvenanceConfig",
     "api.apps.ApiConfig",
+    "analytics.apps.AnalyticsConfig",
     "dal",
     "dal_select2",
     "django.contrib.admin",
@@ -72,6 +73,8 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # First, so the duration it records covers the whole request (analytics/middleware.py)
+    "analytics.middleware.AnalyticsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -459,7 +462,18 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': 900.0,
         'options': {'expires': 900},
     },
+    # Sum yesterday's analytics events into the daily tables and delete old raw events
+    'analytics-rollup': {
+        'task': 'analytics.rollup',
+        'schedule': crontab(hour=0, minute=20),
+        'options': {'expires': 6 * 3600},
+    },
 }
+
+# Site analytics (analytics/): one record per request, kept on this server, with no cookies and
+# no IP address. analytics/conf.py lists every ANALYTICS_* setting and its default.
+ANALYTICS_ENABLED = os.getenv("ANALYTICS_ENABLED", "True") == "True"
+ANALYTICS_RETENTION_DAYS = int(os.getenv("ANALYTICS_RETENTION_DAYS", "90"))
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 

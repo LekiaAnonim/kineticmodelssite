@@ -2,6 +2,7 @@
 {% if site_access_allowed %}
 <li><a class="app-tool{% if 'importer' in request.resolver_match.namespace %} is-active{% endif %}" href="{% url 'importer_dashboard:index' %}">Importer</a></li>
 <li><a class="app-tool{% if 'livequery' in request.resolver_match.namespace %} is-active{% endif %}" href="{% url 'livequery:query_console' %}">SQL Console</a></li>
+{% if user.is_staff %}<li><a class="app-tool{% if request.resolver_match.namespace == 'analytics' %} is-active{% endif %}" href="{% url 'analytics:dashboard' %}">Analytics</a></li>{% endif %}
 <li class="dropdown">
     <a class="app-tool app-tool--accent dropdown-toggle" href="#"{% if in_menu %} id="dataDropdown"{% endif %} role="button" data-bs-toggle="dropdown" aria-expanded="false">Add Data</a>
     <ul class="dropdown-menu dropdown-menu-end">
